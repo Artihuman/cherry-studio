@@ -254,6 +254,8 @@
   "agent.preview_pane.canvas.import_mermaid_failed": "Unable to build the canvas items for that diagram.",
   "agent.preview_pane.canvas.import_mermaid_insert": "Insert",
   "agent.preview_pane.canvas.import_mermaid_placeholder": "flowchart TD\n  A[Start] --> B[Done]",
+  "agent.preview_pane.canvas.import_mermaid_preview": "Preview",
+  "agent.preview_pane.canvas.import_mermaid_preview_empty": "The diagram previews here as you type.",
   "agent.preview_pane.canvas.import_mermaid_too_many": "The canvas cannot hold that many items.",
   "agent.preview_pane.canvas.import_mermaid_unsupported": "Only flowchart and mindmap diagrams can be imported into a canvas.",
   "agent.preview_pane.canvas.media_title": "Media title",

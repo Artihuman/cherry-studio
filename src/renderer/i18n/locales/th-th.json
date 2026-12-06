@@ -254,6 +254,8 @@
   "agent.preview_pane.canvas.import_mermaid_failed": "ไม่สามารถสร้างรายการแคนวาสสำหรับผังนี้ได้",
   "agent.preview_pane.canvas.import_mermaid_insert": "แทรก",
   "agent.preview_pane.canvas.import_mermaid_placeholder": "flowchart TD\n  A[Start] --> B[Done]",
+  "agent.preview_pane.canvas.import_mermaid_preview": "ตัวอย่าง",
+  "agent.preview_pane.canvas.import_mermaid_preview_empty": "ตัวอย่างไดอะแกรมจะแสดงขณะที่คุณพิมพ์",
   "agent.preview_pane.canvas.import_mermaid_too_many": "แคนวาสบรรจุรายการได้ไม่มากขนาดนั้น",
   "agent.preview_pane.canvas.import_mermaid_unsupported": "นำเข้าแคนวาสได้เฉพาะผังงานและมายด์แมปเท่านั้น",
   "agent.preview_pane.canvas.media_title": "ชื่อสื่อ",

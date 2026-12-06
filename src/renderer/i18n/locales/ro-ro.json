@@ -254,6 +254,8 @@
   "agent.preview_pane.canvas.import_mermaid_failed": "Nu s-au putut crea elementele de canvas pentru acea diagramă.",
   "agent.preview_pane.canvas.import_mermaid_insert": "Inserează",
   "agent.preview_pane.canvas.import_mermaid_placeholder": "flowchart TD\n  A[Start] --> B[Done]",
+  "agent.preview_pane.canvas.import_mermaid_preview": "Previzualizare",
+  "agent.preview_pane.canvas.import_mermaid_preview_empty": "Previzualizarea diagramei apare pe măsură ce tastați.",
   "agent.preview_pane.canvas.import_mermaid_too_many": "Canvasul nu poate cuprinde atâtea elemente.",
   "agent.preview_pane.canvas.import_mermaid_unsupported": "Pe canvas se pot importa doar diagrame de flux și hărți mentale.",
   "agent.preview_pane.canvas.media_title": "Titlu media",

@@ -1,14 +1,23 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import type * as MermaidUi from '@cherrystudio/ui/mermaid'
+
+const mermaidUiMocks = vi.hoisted(() => ({ resolveMermaidTheme: vi.fn() }))
+
+vi.mock('@cherrystudio/ui/mermaid', async (importOriginal) => ({
+  ...(await importOriginal<typeof MermaidUi>()),
+  resolveMermaidTheme: mermaidUiMocks.resolveMermaidTheme
+}))
 
 vi.mock('@renderer/ipc', () => ({
   ipcApi: { request: vi.fn() }
 }))
 
 vi.mock('@renderer/services/MermaidRenderService', () => ({
-  mermaidRenderService: { layout: vi.fn() }
+  mermaidRenderService: { layout: vi.fn(), render: vi.fn() }
 }))
 
 vi.mock('react-i18next', () => ({
@@ -49,6 +58,8 @@ vi.mock('react-i18next', () => ({
         'agent.preview_pane.canvas.import_mermaid_failed': 'Unable to build the canvas items for that diagram.',
         'agent.preview_pane.canvas.import_mermaid_insert': 'Insert',
         'agent.preview_pane.canvas.import_mermaid_placeholder': 'flowchart TD',
+        'agent.preview_pane.canvas.import_mermaid_preview': 'Preview',
+        'agent.preview_pane.canvas.import_mermaid_preview_empty': 'The diagram previews here as you type.',
         'agent.preview_pane.canvas.import_mermaid_too_many': 'The canvas cannot hold that many items.',
         'agent.preview_pane.canvas.import_mermaid_unsupported': 'Only flowchart and mindmap diagrams can be imported.',
         'agent.preview_pane.canvas.mindmap_node': 'Mind map node',
@@ -108,6 +119,15 @@ function currentDocument(): CanvasDocument {
 }
 
 describe('CanvasEditor', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    // jsdom has no canvas, so the real theme resolver cannot sample the page background here.
+    mermaidUiMocks.resolveMermaidTheme.mockReturnValue({ appearance: 'light' })
+    vi.mocked(mermaidRenderService.render).mockResolvedValue(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10"/></svg>'
+    )
+  })
+
   it('adds, edits, and deletes text and rectangle items', async () => {
     const user = userEvent.setup()
     render(<CanvasHarness initialDocument={createEmptyCanvasDocument()} />)
@@ -361,5 +381,79 @@ describe('CanvasEditor', () => {
     expect(sanitized).not.toContain('<script')
     expect(sanitized).not.toContain('onclick')
     expect(sanitized).not.toContain('https://example.com')
+  })
+
+  it('previews the draft diagram with the sanitized SVG', async () => {
+    const user = userEvent.setup()
+    vi.mocked(mermaidRenderService.render).mockResolvedValue(
+      '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script><rect onclick="alert(2)"/><text>Draft</text></svg>'
+    )
+    render(<CanvasHarness initialDocument={createEmptyCanvasDocument()} />)
+
+    await user.click(screen.getByRole('button', { name: 'Import Mermaid' }))
+    const preview = screen.getByRole('group', { name: 'Preview' })
+    expect(preview).toHaveTextContent('The diagram previews here as you type.')
+
+    fireEvent.change(screen.getByRole('textbox', { name: 'Import Mermaid' }), {
+      target: { value: 'flowchart TD\n  A-->B' }
+    })
+
+    await waitFor(() => expect(preview.querySelector('svg')).not.toBeNull())
+    expect(mermaidRenderService.render).toHaveBeenCalledWith(
+      'flowchart TD\n  A-->B',
+      expect.objectContaining({ diagramId: 'canvas-mermaid-import' })
+    )
+    // The injected markup is the sanitized SVG, not the renderer output verbatim.
+    expect(preview.innerHTML).not.toContain('alert(1)')
+    expect(preview.innerHTML).not.toContain('onclick')
+    expect(preview.innerHTML).toBe(
+      `<div>${sanitizeCanvasSvg('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script><rect onclick="alert(2)"/><text>Draft</text></svg>')}</div>`
+    )
+    expect(currentDocument().items).toHaveLength(0)
+  })
+
+  it('shows the renderer error in the preview and leaves the document untouched', async () => {
+    const user = userEvent.setup()
+    vi.mocked(mermaidRenderService.render).mockRejectedValue(new Error('Parse error on line 2'))
+    render(<CanvasHarness initialDocument={createEmptyCanvasDocument()} />)
+
+    await user.click(screen.getByRole('button', { name: 'Import Mermaid' }))
+    fireEvent.change(screen.getByRole('textbox', { name: 'Import Mermaid' }), {
+      target: { value: 'flowchart TD\n  A-->' }
+    })
+
+    const preview = screen.getByRole('group', { name: 'Preview' })
+    await waitFor(() => expect(preview).toHaveTextContent('Parse error on line 2'))
+    expect(preview.querySelector('svg')).toBeNull()
+    expect(currentDocument().items).toHaveLength(0)
+    expect(screen.getByRole('button', { name: 'Insert' })).toBeEnabled()
+  })
+
+  it('keeps the newest preview when an older render finishes last', async () => {
+    const user = userEvent.setup()
+    const pending: ((svg: string) => void)[] = []
+    vi.mocked(mermaidRenderService.render).mockImplementation(
+      () =>
+        new Promise<string>((resolve) => {
+          pending.push(resolve)
+        })
+    )
+    render(<CanvasHarness initialDocument={createEmptyCanvasDocument()} />)
+
+    await user.click(screen.getByRole('button', { name: 'Import Mermaid' }))
+    const textarea = screen.getByRole('textbox', { name: 'Import Mermaid' })
+    fireEvent.change(textarea, { target: { value: 'flowchart TD\n  A-->B' } })
+    await waitFor(() => expect(pending).toHaveLength(1))
+
+    fireEvent.change(textarea, { target: { value: 'flowchart TD\n  A-->C' } })
+    await waitFor(() => expect(pending).toHaveLength(2))
+
+    const preview = screen.getByRole('group', { name: 'Preview' })
+    await act(async () => pending[1]('<svg xmlns="http://www.w3.org/2000/svg"><text>newest</text></svg>'))
+    expect(preview).toHaveTextContent('newest')
+
+    await act(async () => pending[0]('<svg xmlns="http://www.w3.org/2000/svg"><text>stale</text></svg>'))
+    expect(preview.querySelector('svg')).toHaveTextContent('newest')
+    expect(preview).not.toHaveTextContent('stale')
   })
 })

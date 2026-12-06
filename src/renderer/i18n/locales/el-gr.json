@@ -254,6 +254,8 @@
   "agent.preview_pane.canvas.import_mermaid_failed": "Δεν ήταν δυνατή η δημιουργία των στοιχείων καμβά για αυτό το διάγραμμα.",
   "agent.preview_pane.canvas.import_mermaid_insert": "Εισαγωγή",
   "agent.preview_pane.canvas.import_mermaid_placeholder": "flowchart TD\n  A[Start] --> B[Done]",
+  "agent.preview_pane.canvas.import_mermaid_preview": "Προεπισκόπηση",
+  "agent.preview_pane.canvas.import_mermaid_preview_empty": "Η προεπισκόπηση του διαγράμματος εμφανίζεται κατά την πληκτρολόγηση.",
   "agent.preview_pane.canvas.import_mermaid_too_many": "Ο καμβάς δεν χωρά τόσα στοιχεία.",
   "agent.preview_pane.canvas.import_mermaid_unsupported": "Στον καμβά μπορούν να εισαχθούν μόνο διαγράμματα ροής και νοητικοί χάρτες.",
   "agent.preview_pane.canvas.media_title": "Τίτλος μέσου",

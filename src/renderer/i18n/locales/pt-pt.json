@@ -254,6 +254,8 @@
   "agent.preview_pane.canvas.import_mermaid_failed": "Não foi possível criar os elementos da tela para esse diagrama.",
   "agent.preview_pane.canvas.import_mermaid_insert": "Inserir",
   "agent.preview_pane.canvas.import_mermaid_placeholder": "flowchart TD\n  A[Start] --> B[Done]",
+  "agent.preview_pane.canvas.import_mermaid_preview": "Pré-visualização",
+  "agent.preview_pane.canvas.import_mermaid_preview_empty": "A pré-visualização do diagrama aparece à medida que escreve.",
   "agent.preview_pane.canvas.import_mermaid_too_many": "A tela não comporta tantos elementos.",
   "agent.preview_pane.canvas.import_mermaid_unsupported": "Só é possível importar fluxogramas e mapas mentais para a tela.",
   "agent.preview_pane.canvas.media_title": "Título do suporte",

@@ -254,6 +254,8 @@
   "agent.preview_pane.canvas.import_mermaid_failed": "이 다이어그램의 캔버스 항목을 만들 수 없습니다.",
   "agent.preview_pane.canvas.import_mermaid_insert": "삽입",
   "agent.preview_pane.canvas.import_mermaid_placeholder": "flowchart TD\n  A[Start] --> B[Done]",
+  "agent.preview_pane.canvas.import_mermaid_preview": "미리보기",
+  "agent.preview_pane.canvas.import_mermaid_preview_empty": "입력하는 동안 다이어그램 미리보기가 표시됩니다.",
   "agent.preview_pane.canvas.import_mermaid_too_many": "캔버스에 이만큼의 항목을 담을 수 없습니다.",
   "agent.preview_pane.canvas.import_mermaid_unsupported": "캔버스로 가져올 수 있는 것은 순서도와 마인드맵뿐입니다.",
   "agent.preview_pane.canvas.media_title": "미디어 제목",

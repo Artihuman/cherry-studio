@@ -254,6 +254,8 @@
   "agent.preview_pane.canvas.import_mermaid_failed": "この図のキャンバス要素を作成できませんでした。",
   "agent.preview_pane.canvas.import_mermaid_insert": "挿入",
   "agent.preview_pane.canvas.import_mermaid_placeholder": "flowchart TD\n  A[Start] --> B[Done]",
+  "agent.preview_pane.canvas.import_mermaid_preview": "プレビュー",
+  "agent.preview_pane.canvas.import_mermaid_preview_empty": "入力に合わせて図のプレビューが表示されます。",
   "agent.preview_pane.canvas.import_mermaid_too_many": "キャンバスにこれ以上要素を配置できません。",
   "agent.preview_pane.canvas.import_mermaid_unsupported": "キャンバスにインポートできるのはフローチャートとマインドマップのみです。",
   "agent.preview_pane.canvas.media_title": "メディタイトル",

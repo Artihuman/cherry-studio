@@ -254,6 +254,8 @@
   "agent.preview_pane.canvas.import_mermaid_failed": "No se pudieron crear los elementos del lienzo para ese diagrama.",
   "agent.preview_pane.canvas.import_mermaid_insert": "Insertar",
   "agent.preview_pane.canvas.import_mermaid_placeholder": "flowchart TD\n  A[Start] --> B[Done]",
+  "agent.preview_pane.canvas.import_mermaid_preview": "Vista previa",
+  "agent.preview_pane.canvas.import_mermaid_preview_empty": "La vista previa del diagrama aparece mientras escribes.",
   "agent.preview_pane.canvas.import_mermaid_too_many": "El lienzo no admite tantos elementos.",
   "agent.preview_pane.canvas.import_mermaid_unsupported": "Solo se pueden importar diagramas de flujo y mapas mentales al lienzo.",
   "agent.preview_pane.canvas.media_title": "Título multimedia",

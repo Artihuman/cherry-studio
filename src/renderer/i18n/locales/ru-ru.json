@@ -256,6 +256,8 @@
   "agent.preview_pane.canvas.import_mermaid_failed": "Не удалось создать элементы холста для этой диаграммы.",
   "agent.preview_pane.canvas.import_mermaid_insert": "Вставить",
   "agent.preview_pane.canvas.import_mermaid_placeholder": "flowchart TD\n  A[Start] --> B[Done]",
+  "agent.preview_pane.canvas.import_mermaid_preview": "Предпросмотр",
+  "agent.preview_pane.canvas.import_mermaid_preview_empty": "Предпросмотр диаграммы отображается по мере ввода.",
   "agent.preview_pane.canvas.import_mermaid_too_many": "Холст не вмещает столько элементов.",
   "agent.preview_pane.canvas.import_mermaid_unsupported": "На холст можно импортировать только блок-схемы и интеллект-карты.",
   "agent.preview_pane.canvas.media_title": "Название медиа",

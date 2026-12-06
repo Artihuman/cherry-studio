@@ -254,6 +254,8 @@
   "agent.preview_pane.canvas.import_mermaid_failed": "Die Canvas-Elemente für dieses Diagramm konnten nicht erstellt werden.",
   "agent.preview_pane.canvas.import_mermaid_insert": "Einfügen",
   "agent.preview_pane.canvas.import_mermaid_placeholder": "flowchart TD\n  A[Start] --> B[Done]",
+  "agent.preview_pane.canvas.import_mermaid_preview": "Vorschau",
+  "agent.preview_pane.canvas.import_mermaid_preview_empty": "Die Diagrammvorschau erscheint während der Eingabe.",
   "agent.preview_pane.canvas.import_mermaid_too_many": "Der Canvas kann nicht so viele Elemente aufnehmen.",
   "agent.preview_pane.canvas.import_mermaid_unsupported": "In einen Canvas lassen sich nur Flowcharts und Mindmaps importieren.",
   "agent.preview_pane.canvas.media_title": "Medientitel",

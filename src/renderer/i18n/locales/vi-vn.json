@@ -254,6 +254,8 @@
   "agent.preview_pane.canvas.import_mermaid_failed": "Không thể tạo các mục canvas cho sơ đồ đó.",
   "agent.preview_pane.canvas.import_mermaid_insert": "Chèn",
   "agent.preview_pane.canvas.import_mermaid_placeholder": "flowchart TD\n  A[Start] --> B[Done]",
+  "agent.preview_pane.canvas.import_mermaid_preview": "Xem trước",
+  "agent.preview_pane.canvas.import_mermaid_preview_empty": "Bản xem trước sơ đồ hiển thị khi bạn nhập.",
   "agent.preview_pane.canvas.import_mermaid_too_many": "Canvas không chứa được nhiều mục như vậy.",
   "agent.preview_pane.canvas.import_mermaid_unsupported": "Chỉ có thể nhập lưu đồ và sơ đồ tư duy vào canvas.",
   "agent.preview_pane.canvas.media_title": "Tiêu đề nội dung",

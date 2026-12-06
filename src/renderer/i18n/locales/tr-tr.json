@@ -254,6 +254,8 @@
   "agent.preview_pane.canvas.import_mermaid_failed": "Bu diyagram için tuval öğeleri oluşturulamadı.",
   "agent.preview_pane.canvas.import_mermaid_insert": "Ekle",
   "agent.preview_pane.canvas.import_mermaid_placeholder": "flowchart TD\n  A[Start] --> B[Done]",
+  "agent.preview_pane.canvas.import_mermaid_preview": "Önizleme",
+  "agent.preview_pane.canvas.import_mermaid_preview_empty": "Diyagram önizlemesi siz yazarken görünür.",
   "agent.preview_pane.canvas.import_mermaid_too_many": "Tuval bu kadar öğeyi alamaz.",
   "agent.preview_pane.canvas.import_mermaid_unsupported": "Tuvale yalnızca akış diyagramları ve zihin haritaları aktarılabilir.",
   "agent.preview_pane.canvas.media_title": "Medya başlığı",

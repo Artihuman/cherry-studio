@@ -254,6 +254,8 @@
   "agent.preview_pane.canvas.import_mermaid_failed": "Pro tento diagram se nepodařilo vytvořit prvky plátna.",
   "agent.preview_pane.canvas.import_mermaid_insert": "Vložit",
   "agent.preview_pane.canvas.import_mermaid_placeholder": "flowchart TD\n  A[Start] --> B[Done]",
+  "agent.preview_pane.canvas.import_mermaid_preview": "Náhled",
+  "agent.preview_pane.canvas.import_mermaid_preview_empty": "Náhled diagramu se zobrazí při psaní.",
   "agent.preview_pane.canvas.import_mermaid_too_many": "Plátno tolik prvků nepojme.",
   "agent.preview_pane.canvas.import_mermaid_unsupported": "Na plátno lze importovat pouze vývojové diagramy a myšlenkové mapy.",
   "agent.preview_pane.canvas.media_title": "Název média",

@@ -254,6 +254,8 @@
   "agent.preview_pane.canvas.import_mermaid_failed": "Impossible de créer les éléments de canevas pour ce diagramme.",
   "agent.preview_pane.canvas.import_mermaid_insert": "Insérer",
   "agent.preview_pane.canvas.import_mermaid_placeholder": "flowchart TD\n  A[Start] --> B[Done]",
+  "agent.preview_pane.canvas.import_mermaid_preview": "Aperçu",
+  "agent.preview_pane.canvas.import_mermaid_preview_empty": "L'aperçu du diagramme s'affiche au fil de la saisie.",
   "agent.preview_pane.canvas.import_mermaid_too_many": "Le canevas ne peut pas contenir autant d’éléments.",
   "agent.preview_pane.canvas.import_mermaid_unsupported": "Seuls les organigrammes et les cartes mentales peuvent être importés dans un canevas.",
   "agent.preview_pane.canvas.media_title": "Titre du média",

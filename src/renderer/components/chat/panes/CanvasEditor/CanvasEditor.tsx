@@ -31,7 +31,7 @@ import {
   Tooltip
 } from '@cherrystudio/ui'
 import { cn } from '@cherrystudio/ui/lib/utils'
-import { MERMAID_LAYOUT_UNSUPPORTED } from '@cherrystudio/ui/mermaid'
+import { MERMAID_LAYOUT_UNSUPPORTED, resolveMermaidTheme } from '@cherrystudio/ui/mermaid'
 import { loggerService } from '@logger'
 import { ipcApi } from '@renderer/ipc'
 import { mermaidRenderService } from '@renderer/services/MermaidRenderService'
@@ -71,6 +71,9 @@ const MERMAID_IMPORT_ERROR_KEYS: Record<Extract<MermaidCanvasImportResult, { ok:
   'too-many-items': 'agent.preview_pane.canvas.import_mermaid_too_many',
   'invalid-document': 'agent.preview_pane.canvas.import_mermaid_failed'
 }
+
+/** Why debounce: without it every keystroke would queue a worker render of a half-typed diagram. */
+const MERMAID_PREVIEW_DEBOUNCE_MS = 300
 
 interface CanvasEditorProps {
   document: CanvasDocument
@@ -569,6 +572,13 @@ export default function CanvasEditor({
   const [mermaidSource, setMermaidSource] = useState('')
   const [mermaidError, setMermaidError] = useState<string | null>(null)
   const [mermaidBusy, setMermaidBusy] = useState(false)
+  const [mermaidPreviewSvg, setMermaidPreviewSvg] = useState<string | null>(null)
+  const [mermaidPreviewError, setMermaidPreviewError] = useState<string | null>(null)
+  const [mermaidPreviewLoading, setMermaidPreviewLoading] = useState(false)
+  const mermaidPreviewRef = useRef<HTMLDivElement>(null)
+  // Only the newest render may paint the preview, so a slow one cannot overwrite a fresher diagram.
+  const mermaidPreviewToken = useRef(0)
+  const mermaidPreviewSource = mermaidOpen ? mermaidSource.trim() : ''
   const selectedItem = useMemo(
     () => currentDocument.items.find((item) => item.id === selectedId),
     [currentDocument.items, selectedId]
@@ -584,6 +594,40 @@ export default function CanvasEditor({
       setActiveFrameId(undefined)
     }
   }, [activeFrameId, currentDocument.revision, document, selectedId])
+
+  // Previews the draft off the main thread, so a diagram that will not import is visible before inserting.
+  useEffect(() => {
+    const token = ++mermaidPreviewToken.current
+    if (!mermaidPreviewSource) {
+      setMermaidPreviewSvg(null)
+      setMermaidPreviewError(null)
+      setMermaidPreviewLoading(false)
+      return
+    }
+    setMermaidPreviewLoading(true)
+    const timer = setTimeout(() => {
+      const container = mermaidPreviewRef.current ?? globalThis.document.body
+      mermaidRenderService
+        .render(mermaidPreviewSource, {
+          theme: resolveMermaidTheme(container),
+          diagramId: 'canvas-mermaid-import'
+        })
+        .then((svg) => {
+          if (token !== mermaidPreviewToken.current) return
+          setMermaidPreviewSvg(sanitizeCanvasSvg(svg))
+          setMermaidPreviewError(null)
+        })
+        .catch((error: unknown) => {
+          if (token !== mermaidPreviewToken.current) return
+          setMermaidPreviewSvg(null)
+          setMermaidPreviewError(error instanceof Error ? error.message : String(error))
+        })
+        .finally(() => {
+          if (token === mermaidPreviewToken.current) setMermaidPreviewLoading(false)
+        })
+    }, MERMAID_PREVIEW_DEBOUNCE_MS)
+    return () => clearTimeout(timer)
+  }, [mermaidPreviewSource])
 
   const commit = useCallback(
     (next: CanvasDocument) => {
@@ -1276,6 +1320,26 @@ export default function CanvasEditor({
               {mermaidError}
             </p>
           ) : null}
+          <div className="space-y-1">
+            <p className="text-xs font-medium text-muted-foreground">
+              {t('agent.preview_pane.canvas.import_mermaid_preview')}
+            </p>
+            <div
+              ref={mermaidPreviewRef}
+              role="group"
+              aria-label={t('agent.preview_pane.canvas.import_mermaid_preview')}
+              aria-busy={mermaidPreviewLoading}
+              className="max-h-56 min-h-24 overflow-auto rounded-md border border-border bg-background-subtle p-3 [&_svg]:mx-auto [&_svg]:h-auto [&_svg]:max-w-full">
+              {mermaidPreviewSvg ? (
+                // Why innerHTML: sanitizeCanvasSvg already stripped scripts and external references.
+                <div dangerouslySetInnerHTML={{ __html: mermaidPreviewSvg }} />
+              ) : (
+                <p className={cn('text-xs', mermaidPreviewError ? 'text-destructive' : 'text-muted-foreground')}>
+                  {mermaidPreviewError ?? t('agent.preview_pane.canvas.import_mermaid_preview_empty')}
+                </p>
+              )}
+            </div>
+          </div>
           <DialogFooter>
             <Button type="button" variant="ghost" disabled={mermaidBusy} onClick={() => setMermaidOpen(false)}>
               {t('common.cancel')}

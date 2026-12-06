@@ -256,6 +256,8 @@
   "agent.preview_pane.canvas.import_mermaid_failed": "Nie udało się utworzyć elementów kanwy dla tego diagramu.",
   "agent.preview_pane.canvas.import_mermaid_insert": "Wstaw",
   "agent.preview_pane.canvas.import_mermaid_placeholder": "flowchart TD\n  A[Start] --> B[Done]",
+  "agent.preview_pane.canvas.import_mermaid_preview": "Podgląd",
+  "agent.preview_pane.canvas.import_mermaid_preview_empty": "Podgląd diagramu pojawia się podczas pisania.",
   "agent.preview_pane.canvas.import_mermaid_too_many": "Kanwa nie pomieści tylu elementów.",
   "agent.preview_pane.canvas.import_mermaid_unsupported": "Do kanwy można importować tylko schematy blokowe i mapy myśli.",
   "agent.preview_pane.canvas.media_title": "Tytuł medium",
