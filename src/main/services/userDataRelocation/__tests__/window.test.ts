@@ -33,8 +33,15 @@ interface MockWindow extends EventEmitter {
 let window: MockWindow
 let handlers: Map<string, (event: unknown) => unknown>
 
+// The shared `handleGuarded` gate logs `event.sender.getType()` before it throws, so the
+// fake invoke event must carry a sender even though `validateSender` itself is mocked.
+const invokeEvent = {
+  sender: { getType: () => 'window' },
+  senderFrame: { url: 'file:///app/index.html', parent: null }
+}
+
 function invoke(channel: string): unknown {
-  return handlers.get(channel)?.({})
+  return handlers.get(channel)?.(invokeEvent)
 }
 
 function makeWindow(): MockWindow {

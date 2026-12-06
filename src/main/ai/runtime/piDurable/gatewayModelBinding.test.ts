@@ -103,7 +103,14 @@ vi.mock('@application', async () => {
             }
           ])
         ),
-      getAgentSessionUsageHeaders: (id: string) => ({ 'x-cherry-agent-session-id': id })
+      getAgentSessionUsageHeaders: (id: string) => ({ 'x-cherry-agent-session-id': id }),
+      // Production delegates to the real gateway resolver through this method; mirror that
+      // exactly so the binding still resolves providers/models against the test DB. Imported
+      // lazily: the factory is mid-evaluation when it runs, and ai/ must not import features/.
+      resolveModelAddress: async (address: string, internal = false) => {
+        const { resolveGatewayModelAddress } = await import('@main/features/apiGateway/utils/models')
+        return resolveGatewayModelAddress(address, internal)
+      }
     }
   }
   return mockApplicationFactory(overrides)

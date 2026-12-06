@@ -1,11 +1,10 @@
 import { join } from 'node:path'
 
-import { BrowserWindow, ipcMain, type IpcMainInvokeEvent } from 'electron'
+import { BrowserWindow, ipcMain } from 'electron'
 
-import { application } from '@application'
 import { loggerService } from '@logger'
 import { isDev, isMac } from '@main/core/platform'
-import { validateSender } from '@main/core/security/validateSender'
+import { handleGuarded } from '@main/core/security/guardedIpc'
 import {
   type RelocationProgress,
   type RelocationStage,
@@ -69,16 +68,6 @@ export function openUserDataRelocationWindow(options: OpenRelocationWindowOption
 
   const restartAfterWindowEvent = () => {
     void requestRestart().catch((error) => logger.error('Could not restart after relocation', { error }))
-  }
-
-  const handleGuarded = (channel: string, handler: () => unknown) => {
-    ipcMain.handle(channel, (event: IpcMainInvokeEvent) => {
-      if (!validateSender(event, application.getPath('app.root'))) {
-        logger.warn('Rejected relocation IPC request from untrusted sender', { channel })
-        throw new Error(`Rejected IPC request from untrusted sender: ${channel}`)
-      }
-      return handler()
-    })
   }
 
   // The lifecycle IpcApiService never starts during a relocation launch, so the

@@ -109,10 +109,15 @@ export function isAppRendererUrl(
 /**
  * Source-trust gate for the renderer→main funnels wired to it: the IpcApi
  * request channel (`IpcApiService`), the DataApi transport (`IpcAdapter`), the
- * Preference/Cache subsystem handlers, and escape-hatch channels
- * (`Tab_MoveWindow`). Legacy channels on the deprecated
- * `BaseService.ipcHandle`/`ipcOn` sugar are not gated yet — they adopt this
- * gate as they migrate into IpcApi.
+ * Preference and Cache handlers, the per-frame `Tab_MoveWindow` escape hatch, and
+ * the pre-lifecycle relocation / legacy-upgrade windows.
+ *
+ * Every native registration point in main now runs this gate (directly, or via
+ * `core/security/guardedIpc`). The deliberate exceptions are guest channels that
+ * authenticate their own sender — the MiniApp bridge and the MCP App bridge, whose
+ * `<webview>` guests this gate rejects by design — plus `App_LogToMain`, which is
+ * registered at module-eval time and cannot pull the `@application` chain into
+ * core/logger's init order.
  *
  * Each funnel validates the *caller* before the input: all web frames (including
  * iframes and `<webview>` guests) can send IPC, and this app runs with

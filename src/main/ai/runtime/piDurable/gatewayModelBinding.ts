@@ -7,7 +7,6 @@ import { application } from '@application'
 import { loggerService } from '@logger'
 import { getPiTraceContext } from '@main/ai/observability'
 import type { RecoverableModelTransportFailure } from '@main/ai/runtime/aiSdk'
-import { resolveGatewayModelAddress } from '@main/features/apiGateway/utils/models'
 import { isPiCompatibleModel, mapEndpointToPiApi } from '@shared/ai/piModelCompatibility'
 import { ENDPOINT_TYPE, MODALITY, type Model, MODEL_CAPABILITY } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
@@ -115,7 +114,8 @@ export async function createPiGatewayModelBinding(
         let transportFailure: RecoverableModelTransportFailure | undefined
         try {
           options?.signal?.throwIfAborted()
-          const target = await resolveGatewayModelAddress(model.id, true)
+          const target = await gateway
+            .resolveModelAddress(model.id, true)
             .then((current) => ({
               current,
               endpoint: resolveEffectiveEndpoint(current.provider, current.model, preferredEndpoint)
@@ -126,7 +126,7 @@ export async function createPiGatewayModelBinding(
             : true
           const pending = getPendingPiReplay(context, { targetRequiresPlainReasoning })
           if (pending && pending.model !== model.id) {
-            const origin = await resolveGatewayModelAddress(pending.model, true).catch(() => {
+            const origin = await gateway.resolveModelAddress(pending.model, true).catch(() => {
               throw new ToolContinuationRouteError()
             })
             const binding = await createPiGatewayModelBinding(
@@ -143,7 +143,7 @@ export async function createPiGatewayModelBinding(
             output.end(await stream.result())
             return
           }
-          const current = target?.current ?? (await resolveGatewayModelAddress(model.id, true))
+          const current = target?.current ?? (await gateway.resolveModelAddress(model.id, true))
           const endpoint =
             target?.endpoint ?? resolveEffectiveEndpoint(current.provider, current.model, preferredEndpoint)
           const routeId = await resolveReplayRouteId(current.provider, current.model, endpoint)

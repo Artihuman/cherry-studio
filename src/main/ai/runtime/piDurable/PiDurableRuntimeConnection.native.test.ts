@@ -145,7 +145,14 @@ vi.mock('@application', async () => {
       ensureInternalGateway: async () => {
         throw new Error('Pi Durable must start without an internal HTTP listener')
       },
-      getAgentSessionUsageHeaders: () => ({})
+      getAgentSessionUsageHeaders: () => ({}),
+      // The real binding resolves gateway models through this method; keep it delegating to the
+      // real resolver. Imported lazily: the factory is mid-evaluation when it runs, and ai/ must
+      // not import features/.
+      resolveModelAddress: async (address: string, internal = false) => {
+        const { resolveGatewayModelAddress } = await import('@main/features/apiGateway/utils/models')
+        return resolveGatewayModelAddress(address, internal)
+      }
     },
     McpCatalogService: { listTools: mocks.catalog, onToolsCacheUpdated: () => ({ dispose() {} }) },
     McpRuntimeService: {

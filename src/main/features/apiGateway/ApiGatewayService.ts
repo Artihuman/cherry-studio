@@ -26,6 +26,7 @@ import { isValidToken } from './middleware/auth'
 import { createGatewayObjectTransports } from './objectStream'
 import { getInterfaceMetadata, getRemoteAddressOptions } from './remoteAddresses'
 import type { ApiGateway } from './server'
+import { type ResolvedGatewayModelAddress, resolveGatewayModelAddress } from './utils/models'
 
 const logger = loggerService.withContext('ApiGatewayService')
 const AGENT_SESSION_ID_HEADER = 'x-cherry-agent-session-id'
@@ -587,6 +588,15 @@ export class ApiGatewayService extends BaseService implements Activatable {
     })
 
     return config
+  }
+
+  /**
+   * Resolve an enabled gateway model address on behalf of in-process runtimes (pi binding).
+   * Exposed as a method so `ai/` can reach gateway model resolution through the DI registry
+   * instead of importing `features/` (which would invert the feature→runtime dependency).
+   */
+  resolveModelAddress(modelAddress: string, internal = false): Promise<ResolvedGatewayModelAddress> {
+    return resolveGatewayModelAddress(modelAddress, internal)
   }
 
   async ensureValidApiKey(): Promise<string> {

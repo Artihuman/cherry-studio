@@ -41,8 +41,9 @@ export class IpcApiService extends BaseService {
   }
 
   protected onInit(): void {
-    // Native ipcMain.handle (not BaseService.ipcHandle sugar — that is deprecated, see ipc-migration-guide.md),
-    // cleaned up via registerDisposable, mirroring DataApi's IpcAdapter.
+    // Native ipcMain.handle: the BaseService.ipcHandle/ipcOn sugar this channel used to go
+    // through has been removed from the codebase. Cleaned up via registerDisposable, mirroring
+    // DataApi's IpcAdapter.
     // Preload also forwards an optional trace `meta` 4th arg; it is ignored here until tracing is wired.
     ipcMain.handle(IpcChannel.IpcApi_Request, (event, route: string, input: unknown) =>
       this.handleRequest(event, route, input)
