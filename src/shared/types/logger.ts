@@ -5,9 +5,10 @@ export type LogSourceWithContext = {
   context?: Record<string, any>
 }
 
-type NullableObject = object | undefined | null
+// Main LoggerService sanitizes primitive meta as well, so the declared type must allow it.
+type LogMeta = object | string | undefined | null
 
-export type LogContextData = [] | [Error | NullableObject] | [Error | NullableObject, ...NullableObject[]]
+export type LogContextData = [] | [Error | LogMeta] | [Error | LogMeta, ...LogMeta[]]
 
 export type LogLevel = 'error' | 'warn' | 'info' | 'debug' | 'verbose' | 'silly' | 'none'
 

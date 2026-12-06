@@ -88,10 +88,11 @@ export const WINDOW_TYPE_REGISTRY: Partial<Record<WindowType, WindowTypeMetadata
       webPreferences: {
         contextIsolation: true,
         nodeIntegration: false,
+        // Hosted webviews and file:// attachments still require sandbox/webSecurity off;
+        // the preload smoke proves sandboxing only without a webview.
         sandbox: false,
         webSecurity: false,
         webviewTag: true,
-        allowRunningInsecureContent: true,
         backgroundThrottling: false
         // zoomFactor depends on PreferenceService → injected via args.options
       }
@@ -424,7 +425,9 @@ export const WINDOW_TYPE_REGISTRY: Partial<Record<WindowType, WindowTypeMetadata
       webPreferences: {
         contextIsolation: true,
         nodeIntegration: false,
-        sandbox: false,
+        // Sandboxed: the shared preload is a single bundled `require('electron')` and was
+        // verified to load and round-trip an IpcApi call with the sandbox on.
+        sandbox: true,
         devTools: isDev
       }
     },
@@ -487,7 +490,7 @@ export const WINDOW_TYPE_REGISTRY: Partial<Record<WindowType, WindowTypeMetadata
       webPreferences: {
         contextIsolation: true,
         nodeIntegration: false,
-        sandbox: false,
+        sandbox: true,
         devTools: true
       }
     },
@@ -554,7 +557,7 @@ export const WINDOW_TYPE_REGISTRY: Partial<Record<WindowType, WindowTypeMetadata
       webPreferences: {
         contextIsolation: true,
         nodeIntegration: false,
-        sandbox: false,
+        sandbox: true,
         // Matches Main: the conversation renders local files (user avatar, attachments) as file:// URLs.
         webSecurity: false,
         devTools: true
@@ -619,7 +622,7 @@ export const WINDOW_TYPE_REGISTRY: Partial<Record<WindowType, WindowTypeMetadata
       webPreferences: {
         contextIsolation: true,
         nodeIntegration: false,
-        sandbox: false,
+        sandbox: true,
         devTools: isDev,
         // A recycled host shows only after measuring its next stack, and a throttled hidden page draws no frames to measure.
         backgroundThrottling: false
@@ -700,8 +703,9 @@ export const WINDOW_TYPE_REGISTRY: Partial<Record<WindowType, WindowTypeMetadata
       webPreferences: {
         contextIsolation: true,
         nodeIntegration: false,
-        // Keep the trusted shared-preload environment consistent with the other application windows.
-        sandbox: false,
+        // The shared preload is sandbox-safe (one bundled `require('electron')`); this window
+        // hosts no webview, so the sandbox stays on.
+        sandbox: true,
         devTools: true,
         // Declared on WebPreferences, NOT at the constructor-options root. Off because a red
         // squiggle under the text-annotation input would be drawn into the annotation layer.

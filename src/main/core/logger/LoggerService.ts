@@ -1,4 +1,4 @@
-/* oxlint-disable syntax/no-restricted-syntax */
+/* eslint-disable no-restricted-syntax */
 import os from 'os'
 import path from 'path'
 import { isMainThread } from 'worker_threads'
@@ -14,7 +14,7 @@ import { IpcChannel } from '@shared/IpcChannel'
 import type { ErrorObservation } from '@shared/types/errorReporting'
 import type { LogContextData, LogLevel, LogSourceWithContext } from '@shared/types/logger'
 import { LEVEL, LEVEL_MAP, MAX_LOG_RETENTION_DAYS } from '@shared/types/logger'
-import { redactSecretText } from '@shared/utils/redaction'
+import { isSensitiveKey, REDACTED, redactSecretText, redactSecretTokens } from '@shared/utils/redaction'
 
 const ANSICOLORS = {
   RED: '\x1b[31m',
@@ -78,13 +78,20 @@ function toSafeError(error: Error): Record<string, unknown> {
 
 function sanitizeLogValue(value: unknown, depth = 0, seen = new WeakSet<object>()): unknown {
   if (value instanceof Error) return toSafeError(value)
-  if (value === null || typeof value !== 'object') return value
+  if (value === null || typeof value !== 'object') {
+    // Bare tokens carry no key name; redactSecretText alone would let them through.
+    return typeof value === 'string' ? redactSecretTokens(redactSecretText(value)) : value
+  }
   if (seen.has(value)) return '[Circular]'
   if (depth >= MAX_NESTED_SANITIZE_DEPTH) return '[Truncated]'
   seen.add(value)
   if (Array.isArray(value)) return value.map((item) => sanitizeLogValue(item, depth + 1, seen))
   const out: Record<string, unknown> = {}
-  for (const [key, nested] of Object.entries(value)) out[key] = sanitizeLogValue(nested, depth + 1, seen)
+  // Same key-based redaction redactDeep applies; kept inline so nested Errors still reach
+  // toSafeError instead of being flattened into plain objects.
+  for (const [key, nested] of Object.entries(value)) {
+    out[key] = isSensitiveKey(key) ? REDACTED : sanitizeLogValue(nested, depth + 1, seen)
+  }
   return out
 }
 
@@ -322,7 +329,7 @@ export class LoggerService {
       Object.assign(entry, sanitizeLogValue(first) as Record<string, unknown>)
       if (typeof entry.errorMessage === 'string') fileMessage = `${message} ${entry.errorMessage}`
     } else if (first !== undefined) {
-      rest.push(first)
+      rest.push(sanitizeLogValue(first))
     }
     for (const item of others) {
       rest.push(sanitizeLogValue(item))

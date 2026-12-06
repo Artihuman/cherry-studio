@@ -190,6 +190,35 @@ describe('LoggerService file output', () => {
     expect(lines[0]).not.toContain('sk-secret123')
   })
 
+  it('redacts secrets from plain (non-Error) metadata before writing file logs', async () => {
+    const { loggerService, lines, readLine } = await loadLogger()
+    const apiKey = 'sk-plain-meta-secret'
+    loggerService.withContext('MetaTest').info('provider import', {
+      version: '1',
+      data: { apiKey },
+      args: ['--token', apiKey]
+    })
+    loggerService.withContext('MetaTest').info('raw payload', JSON.stringify({ apiKey }))
+
+    const objectLine = await readLine(0)
+    const stringLine = await readLine(1)
+    expect(objectLine.version).toBe('1')
+    expect(JSON.stringify(objectLine)).not.toContain(apiKey)
+    expect(JSON.stringify(stringLine)).not.toContain(apiKey)
+    expect(lines[0]).not.toContain(apiKey)
+    expect(lines[1]).not.toContain(apiKey)
+  })
+
+  it('redacts bare credential tokens in plain string metadata', async () => {
+    const { loggerService, lines, readLine } = await loadLogger()
+    const bareToken = 'sk-ant-a1B2c3D4e5F6g7H8i9J0'
+    loggerService.withContext('MetaTest').info('provider response', bareToken)
+
+    const line = await readLine()
+    expect(JSON.stringify(line)).not.toContain(bareToken)
+    expect(lines[0]).not.toContain(bareToken)
+  })
+
   it('sanitizes Errors nested in later metadata and context objects', async () => {
     const { loggerService, lines, readLine } = await loadLogger()
     const fat = Object.assign(new Error('channel error'), {

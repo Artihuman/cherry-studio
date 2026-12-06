@@ -44,6 +44,7 @@ describe('providersImport protocol handler', () => {
     expect(openSettingsInMainWindowMock).toHaveBeenCalledWith(
       `/settings/provider?addProviderData=${encodeURIComponent(JSON.stringify(config))}`
     )
+    expect(JSON.stringify(loggerMock.debug.mock.calls)).not.toContain(config.apiKey)
   })
 
   it('does not open settings when provider import data is invalid', async () => {

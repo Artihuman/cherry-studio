@@ -617,8 +617,9 @@ export class McpPackageService extends BaseService {
 
       logger.debug('Resolved MCP config:', {
         command: resolvedConfig.command,
-        args: resolvedConfig.args,
-        env: resolvedConfig.env ? Object.keys(resolvedConfig.env) : undefined
+        // Args/env hold substituted credentials; counts only, never resolved values.
+        argsCount: resolvedConfig.args?.length ?? 0,
+        envCount: resolvedConfig.env ? Object.keys(resolvedConfig.env).length : 0
       })
 
       return resolvedConfig

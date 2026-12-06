@@ -44,11 +44,33 @@ describe('WINDOW_TYPE_REGISTRY preload invariants', () => {
     expect(panel?.windowOptions.webPreferences?.sandbox).toBe(true)
   })
 
-  it('every window using the shared preload disables the sandbox', () => {
+  it('keeps the sandbox on for shared-preload windows that host no webview', () => {
     for (const entry of Object.values(WINDOW_TYPE_REGISTRY)) {
       if (!entry) continue
       if ((entry.preload ?? 'preload.js') !== 'preload.js') continue
-      expect(entry.windowOptions.webPreferences?.sandbox, `WindowType '${entry.type}'`).toBe(false)
+      const preferences = entry.windowOptions.webPreferences
+      if (preferences?.webviewTag === true) continue
+      // The shared preload is one bundled `require('electron')` and was verified to load and
+      // round-trip an IpcApi call inside a sandboxed renderer, so the sandbox is the default.
+      expect(preferences?.sandbox, `WindowType '${entry.type}'`).toBe(true)
+    }
+  })
+
+  it('never enables insecure content in any window', () => {
+    for (const entry of Object.values(WINDOW_TYPE_REGISTRY)) {
+      if (!entry) continue
+      expect(entry.windowOptions.webPreferences?.allowRunningInsecureContent, `WindowType '${entry.type}'`).not.toBe(
+        true
+      )
+    }
+  })
+
+  it('leaves the sandbox off only where a webview is still hosted', () => {
+    for (const entry of Object.values(WINDOW_TYPE_REGISTRY)) {
+      if (!entry) continue
+      const preferences = entry.windowOptions.webPreferences
+      if (preferences?.sandbox !== false) continue
+      expect(preferences?.webviewTag, `WindowType '${entry.type}'`).toBe(true)
     }
   })
 })

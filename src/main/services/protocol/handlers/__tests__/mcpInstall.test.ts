@@ -1,4 +1,12 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+
+const { errorMock } = vi.hoisted(() => ({ errorMock: vi.fn() }))
+
+vi.mock('@logger', () => ({
+  loggerService: {
+    withContext: () => ({ error: errorMock })
+  }
+}))
 
 import { parseMcpInstallProtocolUrl } from '../mcpInstall'
 
@@ -85,6 +93,22 @@ describe('MCP install protocol handler', () => {
     ])
 
     expect(servers.map((server: { name: string }) => server.name)).toEqual(['array-first', 'array-second'])
+  })
+
+  it('does not write the servers query parameter to logs for an unknown path', () => {
+    const servers = Buffer.from(
+      JSON.stringify({ name: 'leaky', env: { API_KEY: 'sk-install-secret' } }),
+      'utf8'
+    ).toString('base64')
+    const url = new URL(`cherrystudio://mcp/unknown?servers=${encodeURIComponent(servers)}`)
+
+    expect(parseMcpInstallProtocolUrl(url)).toBeNull()
+    expect(errorMock).toHaveBeenCalledTimes(1)
+    const logged = errorMock.mock.calls.flat().join(' ')
+    expect(logged).toContain('cherrystudio://mcp/unknown')
+    expect(logged).not.toContain('servers=')
+    expect(logged).not.toContain(servers)
+    expect(logged).not.toContain(encodeURIComponent(servers))
   })
 
   it('accepts an mcpServers array wrapper and preserves preview order', () => {

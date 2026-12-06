@@ -52,7 +52,7 @@ function parseMcpServerDtos(value: unknown): ProtocolMcpServerInstall[] {
 
 export function parseMcpInstallProtocolUrl(url: URL): ProtocolMcpServerInstall[] | null {
   if (url.pathname !== '/install') {
-    logger.error(`Unknown MCP protocol URL: ${url}`)
+    logger.error(`Unknown MCP protocol URL: ${url.protocol}//${url.host}${url.pathname}`)
     return null
   }
 

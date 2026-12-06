@@ -47,14 +47,21 @@ export async function handleProvidersProtocolUrl(url: URL) {
       const version = params.get('v')
       if (version == '1') {
         // TODO: handle different version
-        logger.debug('handleProvidersProtocolUrl', { data, version })
+        // The payload carries raw API keys; log structure only, never `data`.
+        const parsed = JSON.parse(data) as unknown
+        const providers = (Array.isArray(parsed) ? parsed : [parsed]) as Array<Record<string, unknown>>
+        logger.debug('handleProvidersProtocolUrl', {
+          version,
+          providerCount: providers.length,
+          apiKeyPresent: providers.some((provider) => Boolean(provider?.apiKey))
+        })
       }
 
       openSettingsInMainWindow(`/settings/provider?addProviderData=${encodeURIComponent(data)}`)
       break
     }
     default:
-      logger.error(`Unknown MCP protocol URL: ${url}`)
+      logger.error(`Unknown MCP protocol URL: ${url.protocol}//${url.host}${url.pathname}`)
       break
   }
 }
