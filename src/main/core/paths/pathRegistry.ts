@@ -107,6 +107,8 @@ export function buildPathRegistry() {
       : path.join(__dirname, '../../migrations/sqlite-drizzle'),
 
     // -- D. feature.* — grouped by feature, physical location is irrelevant --
+    'feature.canvas.data': path.join(appUserDataData, 'Canvas'),
+
     'feature.external_app.native_file': path.join(
       appRootResources,
       'binaries',

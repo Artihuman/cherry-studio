@@ -61,7 +61,7 @@ import { registry, ToolRegistry } from '../../../tools/adapters/aiSdk/registry'
 import { createAiRepair } from '../../../tools/adapters/aiSdk/repair'
 import type { ToolEntry } from '../../../tools/adapters/aiSdk/types'
 import { resolveConfiguredPaintingModel } from '../../../tools/painting'
-import type { AiChatRequest, CallOverrides } from '../../../types'
+import type { AiChatRequest, AiStreamRequest, CallOverrides } from '../../../types'
 import {
   adjustMaxOutputTokensForReasoning,
   filterStandardParams,
@@ -111,6 +111,7 @@ export interface BuildAgentParamsInput {
     messages?: UIMessage[]
     /** Raw-path surviving context from the chat provider (see AiStreamRequest.retainedContext). */
     retainedContext?: RetainedContext
+    runtime?: AiStreamRequest['runtime']
   }
   signal: AbortSignal | undefined
   provider: Provider
@@ -309,6 +310,7 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
       : undefined
   const requestContext: RequestContext = {
     requestId: request.messageId ?? crypto.randomUUID(),
+    agentSessionId: request.runtime?.kind === 'agent-session' ? request.runtime.sessionId : undefined,
     topicId: request.conversation.topicId,
     windowId: request.interactionWindowId,
     model: request.uniqueModelId ?? createUniqueModelId(provider.id, model.id),
@@ -353,6 +355,7 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
     webToolRoutes: finalWebToolRoutes,
     hasFileAttachments,
     hasPersistedOutputs,
+    hasCanvasWorkspace: request.runtime?.kind === 'agent-session',
     canOffloadToolOutputs,
     knowledgeBaseIds
   }

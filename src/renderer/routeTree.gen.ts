@@ -14,6 +14,7 @@ import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as AppAgentsRouteImport } from './routes/app/agents'
 import { Route as AppApiGatewayRouteImport } from './routes/app/api-gateway'
 import { Route as AppBrowserRouteImport } from './routes/app/browser'
+import { Route as AppCanvasRouteImport } from './routes/app/canvas'
 import { Route as AppChatRouteImport } from './routes/app/chat'
 import { Route as AppCodeRouteImport } from './routes/app/code'
 import { Route as AppFilePreviewRouteImport } from './routes/app/file-preview'
@@ -100,6 +101,11 @@ const AppApiGatewayRoute = AppApiGatewayRouteImport.update({
 const AppBrowserRoute = AppBrowserRouteImport.update({
   id: '/browser',
   path: '/browser',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppCanvasRoute = AppCanvasRouteImport.update({
+  id: '/canvas',
+  path: '/canvas',
   getParentRoute: () => AppRoute,
 } as any)
 const AppChatRoute = AppChatRouteImport.update({
@@ -424,6 +430,7 @@ export interface FileRoutesByFullPath {
   '/app/agents': typeof AppAgentsRoute
   '/app/api-gateway': typeof AppApiGatewayRoute
   '/app/browser': typeof AppBrowserRoute
+  '/app/canvas': typeof AppCanvasRoute
   '/app/chat': typeof AppChatRoute
   '/app/code': typeof AppCodeRoute
   '/app/file-preview': typeof AppFilePreviewRoute
@@ -492,6 +499,7 @@ export interface FileRoutesByTo {
   '/app/agents': typeof AppAgentsRoute
   '/app/api-gateway': typeof AppApiGatewayRoute
   '/app/browser': typeof AppBrowserRoute
+  '/app/canvas': typeof AppCanvasRoute
   '/app/chat': typeof AppChatRoute
   '/app/code': typeof AppCodeRoute
   '/app/file-preview': typeof AppFilePreviewRoute
@@ -559,6 +567,7 @@ export interface FileRoutesById {
   '/app/agents': typeof AppAgentsRoute
   '/app/api-gateway': typeof AppApiGatewayRoute
   '/app/browser': typeof AppBrowserRoute
+  '/app/canvas': typeof AppCanvasRoute
   '/app/chat': typeof AppChatRoute
   '/app/code': typeof AppCodeRoute
   '/app/file-preview': typeof AppFilePreviewRoute
@@ -630,6 +639,7 @@ export interface FileRouteTypes {
     | '/app/agents'
     | '/app/api-gateway'
     | '/app/browser'
+    | '/app/canvas'
     | '/app/chat'
     | '/app/code'
     | '/app/file-preview'
@@ -698,6 +708,7 @@ export interface FileRouteTypes {
     | '/app/agents'
     | '/app/api-gateway'
     | '/app/browser'
+    | '/app/canvas'
     | '/app/chat'
     | '/app/code'
     | '/app/file-preview'
@@ -764,6 +775,7 @@ export interface FileRouteTypes {
     | '/app/agents'
     | '/app/api-gateway'
     | '/app/browser'
+    | '/app/canvas'
     | '/app/chat'
     | '/app/code'
     | '/app/file-preview'
@@ -868,6 +880,13 @@ declare module '@tanstack/react-router' {
       path: '/browser'
       fullPath: '/app/browser'
       preLoaderRoute: typeof AppBrowserRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/app/canvas': {
+      id: '/app/canvas'
+      path: '/canvas'
+      fullPath: '/app/canvas'
+      preLoaderRoute: typeof AppCanvasRouteImport
       parentRoute: typeof AppRoute
     }
     '/app/chat': {
@@ -1311,6 +1330,7 @@ interface AppRouteChildren {
   AppAgentsRoute: typeof AppAgentsRoute
   AppApiGatewayRoute: typeof AppApiGatewayRoute
   AppBrowserRoute: typeof AppBrowserRoute
+  AppCanvasRoute: typeof AppCanvasRoute
   AppChatRoute: typeof AppChatRoute
   AppCodeRoute: typeof AppCodeRoute
   AppFilePreviewRoute: typeof AppFilePreviewRoute
@@ -1332,6 +1352,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppAgentsRoute: AppAgentsRoute,
   AppApiGatewayRoute: AppApiGatewayRoute,
   AppBrowserRoute: AppBrowserRoute,
+  AppCanvasRoute: AppCanvasRoute,
   AppChatRoute: AppChatRoute,
   AppCodeRoute: AppCodeRoute,
   AppFilePreviewRoute: AppFilePreviewRoute,

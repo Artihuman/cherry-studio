@@ -1,0 +1,82 @@
+import * as z from 'zod'
+
+import { CanvasDocumentSchema, CanvasPatchOperationSchema } from '@shared/types/canvas'
+import { AbsoluteFilePathSchema } from '@shared/types/file'
+
+import { defineRoute } from '../define'
+
+const workspacePath = AbsoluteFilePathSchema
+const relativePath = z
+  .string()
+  .trim()
+  .min(1)
+  .max(1024)
+  .refine((value) => value.toLowerCase().endsWith('.canvas.json'), 'Path must end in .canvas.json')
+const assetRelativePath = z.string().trim().min(1).max(1024)
+
+const canvasResultSchema = z.strictObject({
+  id: z.string().uuid(),
+  workspacePath,
+  relativePath,
+  absolutePath: workspacePath,
+  revision: z.number().int().nonnegative(),
+  document: CanvasDocumentSchema,
+  mirrorPending: z.boolean()
+})
+
+export const canvasRequestSchemas = {
+  'canvas.open': defineRoute({
+    input: z.strictObject({ workspacePath, relativePath }),
+    output: canvasResultSchema
+  }),
+  'canvas.create': defineRoute({
+    input: z.strictObject({ workspacePath: workspacePath.optional() }),
+    output: canvasResultSchema
+  }),
+  'canvas.import_image': defineRoute({
+    input: z.strictObject({
+      workspacePath,
+      sourcePath: workspacePath
+    }),
+    output: z.strictObject({
+      relativePath: assetRelativePath,
+      width: z.number().positive().optional(),
+      height: z.number().positive().optional()
+    })
+  }),
+  'canvas.import_media': defineRoute({
+    input: z.strictObject({
+      workspacePath,
+      sourcePath: workspacePath,
+      kind: z.enum(['audio', 'video'])
+    }),
+    output: z.strictObject({
+      relativePath: assetRelativePath,
+      kind: z.enum(['audio', 'video'])
+    })
+  }),
+  'canvas.import_svg': defineRoute({
+    input: z.strictObject({
+      workspacePath,
+      sourcePath: workspacePath
+    }),
+    output: z.strictObject({ relativePath: assetRelativePath })
+  }),
+  'canvas.apply_patch': defineRoute({
+    input: z.strictObject({
+      workspacePath,
+      relativePath,
+      baseRevision: z.number().int().nonnegative(),
+      operations: z.array(CanvasPatchOperationSchema).min(1).max(100)
+    }),
+    output: canvasResultSchema
+  })
+}
+
+export type CanvasIpcResult = z.infer<typeof canvasResultSchema>
+export type CanvasPatchInput = z.infer<(typeof canvasRequestSchemas)['canvas.apply_patch']['input']>
+
+export type CanvasEventSchemas = {
+  'canvas.changed': CanvasIpcResult & { source: 'ui' | 'agent' | 'external' }
+  'canvas.invalidated': { workspacePath: string; relativePath: string }
+}

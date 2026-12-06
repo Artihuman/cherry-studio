@@ -1,5 +1,5 @@
 import type * as Merman from '@mermanjs/web-render'
-import type { HostTextMeasurer } from '@mermanjs/web-render'
+import type { HostTextMeasurer, ResourceOptions } from '@mermanjs/web-render'
 
 import { createCanvasTextMeasurer } from './canvas-text-measurer'
 import { ensureFontFaces } from './fonts'
@@ -29,6 +29,12 @@ export function loadMermaidRuntime() {
  * main thread and let the host stop a worker that overruns its deadline instead of refusing those diagrams.
  */
 const LAYOUT_WORK_LIMIT = 400_000_000
+
+/** Shared by rendering and [layoutMermaid], so a diagram is never laid out under a budget it cannot render with. */
+export const LAYOUT_RESOURCE_OPTIONS: ResourceOptions = {
+  profile: 'interactive',
+  limits: { max_layout_work_units: LAYOUT_WORK_LIMIT }
+}
 
 export interface RenderMermaidOptions {
   theme: MermaidTheme
@@ -83,7 +89,7 @@ export async function renderMermaidSvg(source: string, { theme, diagramId }: Ren
         }
       },
       svg: { diagram_id: diagramId, root_background_color: 'transparent' },
-      resources: { profile: 'interactive', limits: { max_layout_work_units: LAYOUT_WORK_LIMIT } }
+      resources: LAYOUT_RESOURCE_OPTIONS
     })
     // Sequence actors can still reference a named drop-shadow filter.
     return svg.replace(/ filter="url\(#[^")]*drop-shadow[^")]*\)"/g, '')

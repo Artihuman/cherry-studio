@@ -16,6 +16,7 @@ import {
   NotepadText,
   Package,
   Palette,
+  Shapes,
   Store
 } from 'lucide-react'
 import type { ReactNode } from 'react'
@@ -38,6 +39,7 @@ export const SIDEBAR_ICON_COMPONENTS = {
   agents: MousePointerClick,
   scheduled_tasks: Clock,
   paintings: Palette,
+  canvas: Shapes,
   marketplace: Store,
   translate: Languages,
   mini_app: LayoutGrid,

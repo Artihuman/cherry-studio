@@ -1,6 +1,7 @@
 import type { IpcRequestSchemas } from '@shared/ipc/schemas/ipcSchemas'
 import type { IpcHandlersFor } from '@shared/ipc/types'
 
+import { aesHandlers } from './aes'
 import { agentHandlers } from './agent'
 import { aiHandlers } from './ai'
 import { apiGatewayHandlers } from './apiGateway'
@@ -9,13 +10,16 @@ import { assistantHandlers } from './assistant'
 import { backupHandlers } from './backup'
 import { binaryHandlers } from './binary'
 import { browserHandlers } from './browser'
+import { canvasHandlers } from './canvas'
 import { channelHandlers } from './channel'
 import { cherryCloudHandlers } from './cherryCloud'
 import { cherryinHandlers } from './cherryin'
 import { citationHandlers } from './citation'
 import { codeCliHandlers } from './codeCli'
+import { commandHandlers } from './command'
 import { computerUseHandlers } from './computerUse'
 import { conversationImportHandlers } from './conversationImport'
+import { copilotHandlers } from './copilot'
 import { deepSeekHarnessHandlers } from './deepSeekHarness'
 import { diagnosticsHandlers } from './diagnostics'
 import { doctorHandlers } from './doctor'
@@ -32,6 +36,7 @@ import { mcpHandlers } from './mcp'
 import { miniAppHandlers } from './miniApp'
 import { navigationHandlers } from './navigation'
 import { notificationHandlers } from './notification'
+import { nutstoreHandlers } from './nutstore'
 import { oauthHandlers } from './oauth'
 import { openclawHandlers } from './openclaw'
 import { ovmsHandlers } from './ovms'
@@ -49,6 +54,7 @@ import { skillHandlers } from './skill'
 import { systemHandlers } from './system'
 import { tabHandlers } from './tab'
 import { toolResultHandlers } from './toolResult'
+import { traceHandlers } from './trace'
 import { translateHandlers } from './translate'
 import { trashHandlers } from './trash'
 import { voiceHandlers } from './voice'
@@ -66,6 +72,7 @@ import { windowHandlers } from './window'
  * exposure surface.
  */
 export const ipcHandlers: IpcHandlersFor<IpcRequestSchemas> = {
+  ...aesHandlers,
   ...aiHandlers,
   ...agentHandlers,
   ...voiceHandlers,
@@ -74,12 +81,15 @@ export const ipcHandlers: IpcHandlersFor<IpcRequestSchemas> = {
   ...backupHandlers,
   ...binaryHandlers,
   ...browserHandlers,
+  ...canvasHandlers,
   ...channelHandlers,
   ...cherryinHandlers,
   ...cherryCloudHandlers,
   ...citationHandlers,
   ...codeCliHandlers,
+  ...commandHandlers,
   ...conversationImportHandlers,
+  ...copilotHandlers,
   ...computerUseHandlers,
   ...deepSeekHarnessHandlers,
   ...diagnosticsHandlers,
@@ -97,6 +107,7 @@ export const ipcHandlers: IpcHandlersFor<IpcRequestSchemas> = {
   ...miniAppHandlers,
   ...navigationHandlers,
   ...notificationHandlers,
+  ...nutstoreHandlers,
   ...oauthHandlers,
   ...openclawHandlers,
   ...ovmsHandlers,
@@ -116,6 +127,7 @@ export const ipcHandlers: IpcHandlersFor<IpcRequestSchemas> = {
   ...tabHandlers,
   ...translateHandlers,
   ...toolResultHandlers,
+  ...traceHandlers,
   ...trashHandlers,
   ...webSearchHandlers,
   ...webviewHandlers,

@@ -5,6 +5,7 @@ import { application } from '@application'
 import { loggerService } from '@logger'
 import { BaseService, DependsOn, type Disposable, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { logFailure } from '@main/core/logger/logFailure'
+import { canvasService } from '@main/services/CanvasService'
 import { atomicWriteIfUnchanged, hashContent, PathStaleVersionError } from '@main/utils/file'
 import type { FileHandle } from '@shared/data/types/file'
 import { fileErrorCodes } from '@shared/ipc/errors/file'
@@ -133,6 +134,7 @@ export class FileEditService extends BaseService {
                 await this.validateTarget(lease)
                 return atomicWriteIfUnchanged(lease.path, data, expected.version, expected.contentHash)
               })
+        canvasService.syncFileWrite(lease.path, data)
         return { baseline: { version, contentHash }, metadataRecoveryPending: false }
       } catch (error) {
         if (error instanceof ContentCommittedMetadataPendingError) {

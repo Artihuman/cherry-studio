@@ -1,4 +1,6 @@
 export type { FontFaceSource } from './lib/mermaid/fonts'
+export { layoutMermaid, MERMAID_LAYOUT_UNSUPPORTED } from './lib/mermaid/layout'
+export type { MermaidLayout, MermaidLayoutEdge, MermaidLayoutNode, MermaidLayoutShape } from './lib/mermaid/layout'
 export { loadMermaidRuntime, renderMermaidSvg } from './lib/mermaid/runtime'
 export type { RenderMermaidOptions } from './lib/mermaid/runtime'
 export { resolveMermaidTheme } from './lib/mermaid/theme'

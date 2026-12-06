@@ -7,6 +7,7 @@ vi.mock('@application', () => ({
 import { READ_FILE_TOOL_NAME } from '@shared/ai/builtinTools'
 
 import { ToolRegistry } from '../../registry'
+import { CANVAS_TOOL_NAME } from '../CanvasTool'
 import { registerBuiltinTools } from '../registerBuiltinTools'
 
 describe('registerBuiltinTools', () => {
@@ -16,6 +17,15 @@ describe('registerBuiltinTools', () => {
     const readFile = reg.getByName(READ_FILE_TOOL_NAME)
     expect(readFile?.applies?.({ mcpToolIds: new Set(), hasFileAttachments: false })).toBe(false)
     expect(readFile?.applies?.({ mcpToolIds: new Set(), hasFileAttachments: true })).toBe(true)
+  })
+
+  it('gates canvas tools on an Agent session workspace', () => {
+    const reg = new ToolRegistry()
+    registerBuiltinTools(reg)
+    const canvas = reg.getByName(CANVAS_TOOL_NAME)
+    expect(canvas?.applies?.({ mcpToolIds: new Set(), hasCanvasWorkspace: false })).toBe(false)
+    expect(canvas?.applies?.({ mcpToolIds: new Set(), hasCanvasWorkspace: true })).toBe(true)
+    expect(canvas?.tool.needsApproval).toBe(true)
   })
 
   it(

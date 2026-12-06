@@ -24,6 +24,7 @@ import { archiveHandlers } from './archives'
 import { artifactHandlers } from './artifacts'
 import { assistantHandlers } from './assistants'
 import { browserVisitHandlers } from './browserVisits'
+import { canvasHandlers } from './canvases'
 import { diagnosticReportHandlers } from './diagnosticReports'
 import { fileHandlers } from './files'
 import { groupHandlers } from './groups'
@@ -60,6 +61,7 @@ export const apiHandlers: ApiImplementation = {
   ...assistantHandlers,
   ...agentChannelHandlers,
   ...browserVisitHandlers,
+  ...canvasHandlers,
   ...diagnosticReportHandlers,
   ...topicHandlers,
   ...messageHandlers,

@@ -1,25 +1,31 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { MermaidTheme } from '@cherrystudio/ui/mermaid'
-import type { MermaidRenderRequest } from '@renderer/types/mermaid'
+import type { MermaidLayout, MermaidTheme } from '@cherrystudio/ui/mermaid'
+import type { MermaidWorkerRequest } from '@renderer/types/mermaid'
 
 class FakeWorker {
   static instances: FakeWorker[] = []
-  posted: MermaidRenderRequest[] = []
+  posted: MermaidWorkerRequest[] = []
   terminated = false
   onmessage: ((event: MessageEvent) => void) | null = null
   onerror: ((event: ErrorEvent) => void) | null = null
   constructor() {
     FakeWorker.instances.push(this)
   }
-  postMessage(request: MermaidRenderRequest) {
+  postMessage(request: MermaidWorkerRequest) {
     this.posted.push(request)
   }
   terminate() {
     this.terminated = true
   }
-  reply(request: MermaidRenderRequest, svg: string) {
+  reply(request: MermaidWorkerRequest, svg: string) {
     this.onmessage?.({ data: { id: request.id, svg } } as MessageEvent)
+  }
+  replyLayout(request: MermaidWorkerRequest, layout: MermaidLayout) {
+    this.onmessage?.({ data: { id: request.id, kind: 'layout', layout } } as MessageEvent)
+  }
+  replyLayoutError(request: MermaidWorkerRequest, error: string) {
+    this.onmessage?.({ data: { id: request.id, kind: 'layout-error', error } } as MessageEvent)
   }
 }
 
@@ -92,5 +98,28 @@ describe('MermaidRenderService', () => {
     const fresh = FakeWorker.instances[1]
     fresh.reply(fresh.posted[0], '<svg>B</svg>')
     await expect(next).resolves.toBe('<svg>B</svg>')
+  })
+
+  it('posts a layout request and resolves it with the laid-out graph', async () => {
+    const service = await loadService()
+    const layout: MermaidLayout = {
+      nodes: [{ id: 'A', x: 10, y: 10, width: 40, height: 20, label: 'A', shape: 'squareRect' }],
+      edges: []
+    }
+    const pending = service.layout('flowchart TD\n A')
+    const worker = FakeWorker.instances[0]
+
+    expect(worker.posted[0]).toEqual({ id: 1, kind: 'layout', source: 'flowchart TD\n A' })
+    worker.replyLayout(worker.posted[0], layout)
+    await expect(pending).resolves.toEqual(layout)
+  })
+
+  it('rejects a layout with the message the worker reported', async () => {
+    const service = await loadService()
+    const pending = service.layout('flowchart TD\n A -->')
+    const worker = FakeWorker.instances[0]
+
+    worker.replyLayoutError(worker.posted[0], 'unexpected end of input')
+    await expect(pending).rejects.toThrow('unexpected end of input')
   })
 })

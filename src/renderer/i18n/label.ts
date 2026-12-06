@@ -181,6 +181,7 @@ const titleKeyMap = {
   'mcp-servers': 'title.mcp-servers',
   notes: 'title.notes',
   paintings: 'title.paintings',
+  canvas: 'agent.preview_pane.canvas.board',
   settings: 'title.settings',
   translate: 'title.translate',
   agents: 'agent.sidebar_title'
@@ -205,6 +206,7 @@ const sidebarIconKeyMap = {
   assistants: 'title.chat',
   agents: 'title.work',
   paintings: 'title.paintings',
+  canvas: 'agent.preview_pane.canvas.board',
   marketplace: 'title.marketplace',
   translate: 'translate.title',
   mini_app: 'miniApp.title',
@@ -228,6 +230,7 @@ const sidebarFavoriteKeyMap = {
   agents: 'title.work',
   store: 'assistants.presets.title',
   paintings: 'title.paintings',
+  canvas: 'agent.preview_pane.canvas.board',
   translate: 'translate.title',
   mini_app: 'miniApp.title',
   knowledge: 'knowledge.title',

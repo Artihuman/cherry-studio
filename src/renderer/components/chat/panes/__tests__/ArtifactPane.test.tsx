@@ -10,6 +10,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type * as CherryStudioUi from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
+import {
+  isCanvasFilePath,
+  serializeCanvasDocument,
+  createEmptyCanvasDocument
+} from '@renderer/components/chat/panes/CanvasEditor/canvasDocument'
 import type * as ChatPrimitives from '@renderer/components/chat/primitives'
 import type { CommandContextMenuExtraItem, MaybePromise } from '@renderer/components/command'
 import type * as FileEditorModule from '@renderer/components/FileEditor'
@@ -107,7 +112,7 @@ function EditablePaneInner({ workspacePath }: { workspacePath: string }) {
     autoSave
   })
   const selectFile = (file: string | null) => {
-    setEditMode(file && !hasRenderedFilePreview(file) ? 'edit' : 'preview')
+    setEditMode(file && (isCanvasFilePath(file) || !hasRenderedFilePreview(file)) ? 'edit' : 'preview')
     setSelectedFile(file)
   }
   const selection = selectedFile ? { workspacePath, filePath: selectedFile } : null
@@ -305,6 +310,10 @@ vi.mock('@renderer/components/FileEditor', () => ({
       onChange={(event) => props.onChange?.(event.currentTarget.value)}
     />
   )
+}))
+
+vi.mock('@renderer/components/chat/panes/CanvasEditor/CanvasEditor', () => ({
+  default: () => <div data-testid="canvas-editor" />
 }))
 
 vi.mock('@cherrystudio/ui', async (importActual) => {
@@ -743,15 +752,21 @@ vi.mock('@renderer/ipc', async () => {
       // existing `getMetadata` mock so per-test size/type overrides keep driving the preview gates, and
       // `mocks.ipcRequest` stays reserved for the read/write routes its per-test queues expect.
       // The `file.tree.*` routes fan out to the per-operation tree mocks the tests drive directly.
-      request: (route: string, input: { rootPath?: string; options?: unknown; treeId?: string; revision?: number }) => {
+      request: (
+        route: string,
+        input: { rootPath?: string; dirPath?: string; options?: unknown; treeId?: string; revision?: number }
+      ) => {
         if (route === 'file.get_metadata') return mocks.getMetadata(input)
         if (route === 'file.tree.create') return mocks.treeCreate(input.rootPath, input.options)
         if (route === 'file.tree.activate') return mocks.treeActivate(input.treeId, input.revision)
         if (route === 'file.tree.dispose') return mocks.treeDispose(input.treeId)
+        if (route === 'file.list_directory') return mocks.listDirectory(input.dirPath, input.options)
+        if (route === 'file.list_directory_entries') return mocks.listDirectoryEntries(input.dirPath, input.options)
         return edit(route, input)
       },
       on: (_event: string, callback: unknown) => mocks.treeOnMutation(callback)
-    }
+    },
+    useIpcOn: () => undefined
   }
 })
 
@@ -1704,6 +1719,30 @@ describe('ArtifactPane', () => {
     } finally {
       MockUsePreferenceUtils.setPreferenceValue('feature.agent.file_pane.auto_save', true)
     }
+  })
+
+  it('opens valid canvas files in the visual editor', async () => {
+    mockWorkspaceTree('/tmp/workspace', ['board.canvas.json'])
+    mocks.ipcRequest.mockResolvedValueOnce(
+      binaryReadResult(new TextEncoder().encode(serializeCanvasDocument(createEmptyCanvasDocument())))
+    )
+
+    render(<EditablePaneHarness workspacePath="/tmp/workspace" />)
+    fireEvent.click(await screen.findByTestId('tree-node-board.canvas.json'))
+
+    expect(await screen.findByTestId('canvas-editor')).toBeInTheDocument()
+    expect(screen.queryByTestId('code-editor')).not.toBeInTheDocument()
+  })
+
+  it('falls back to the text editor for invalid canvas documents', async () => {
+    mockWorkspaceTree('/tmp/workspace', ['broken.canvas.json'])
+    mocks.ipcRequest.mockResolvedValueOnce(binaryReadResult(new TextEncoder().encode('{')))
+
+    render(<EditablePaneHarness workspacePath="/tmp/workspace" />)
+    fireEvent.click(await screen.findByTestId('tree-node-broken.canvas.json'))
+
+    expect(await screen.findByTestId('code-editor')).toHaveValue('{')
+    expect(screen.queryByTestId('canvas-editor')).not.toBeInTheDocument()
   })
 
   it('refreshes the file tree without replacing an open draft', async () => {

@@ -57,7 +57,7 @@ import { useFileObservation } from '@renderer/hooks/useFileObservation'
 import { useFileSize } from '@renderer/hooks/useFileSize'
 import { useIsTextFile } from '@renderer/hooks/useIsTextFile'
 import { useTemporaryValue } from '@renderer/hooks/useTemporaryValue'
-import { ipcApi } from '@renderer/ipc'
+import { ipcApi, useIpcOn } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import {
   type ComposerFileReference,
@@ -86,6 +86,12 @@ import {
 import { ArtifactPaneRefreshButton } from './ArtifactPaneRefreshButton'
 import { ArtifactPaneSettingsMenu, useFilePaneSettings } from './ArtifactPaneSettingsMenu'
 import {
+  bumpCanvasRevision,
+  isCanvasFilePath,
+  parseCanvasDocument,
+  serializeCanvasDocument
+} from './CanvasEditor/canvasDocument'
+import {
   type ArtifactFileTreeErrorKind,
   type ArtifactFileTreeModel,
   isSelectableFileNode
@@ -102,6 +108,7 @@ export {
 
 const logger = loggerService.withContext('ArtifactPane')
 const FileEditor = lazy(() => import('@renderer/components/FileEditor'))
+const CanvasEditor = lazy(() => import('./CanvasEditor/CanvasEditor'))
 
 const ARTIFACT_FILE_TREE_ERROR_KEYS = {
   invalid_path: {
@@ -461,7 +468,8 @@ export function ArtifactPaneView(props: ArtifactPaneViewProps) {
     !overlaySelection.readOnly &&
     onEditModeChange &&
     isText === 'text' &&
-    hasRenderedFilePreview(getArtifactPaneSelectionPath(overlaySelection))
+    (isCanvasFilePath(getArtifactPaneSelectionPath(overlaySelection)) ||
+      hasRenderedFilePreview(getArtifactPaneSelectionPath(overlaySelection)))
   )
   const editToggleLabel = t(editMode === 'edit' ? 'common.preview' : 'common.edit')
   const fileSize = useFileSize(previewWorkspacePath, previewFilePath, contentRefreshToken, knownFileSizeBytes)
@@ -505,6 +513,10 @@ export function ArtifactPaneView(props: ArtifactPaneViewProps) {
       : null
   const editorDraft = editMode === 'edit' && fileSession?.status === 'ready' ? fileSession.draft : ''
   const wordWrapUnavailable = useMemo(() => hasUnwrappableLine(editorDraft), [editorDraft])
+  const canvasResult = useMemo(
+    () => (isCanvasFilePath(previewFilePath ?? '') ? parseCanvasDocument(editorDraft) : null),
+    [editorDraft, previewFilePath]
+  )
 
   useEffect(() => {
     if (previousPreviewKeyRef.current === previewKey) return
@@ -650,8 +662,8 @@ export function ArtifactPaneView(props: ArtifactPaneViewProps) {
       const absolutePath = getArtifactPaneSelectionPath({ workspacePath, filePath })
       const extension = getFileExtension(absolutePath)
       const content = COPYABLE_DOCUMENT_EXTENSIONS.has(extension)
-        ? await window.api.file.readExternal(absolutePath, true)
-        : await window.api.fs.readText(absolutePath)
+        ? await ipcApi.request('file.read_external', { filePath: absolutePath, detectEncoding: true })
+        : await ipcApi.request('file.fs.read_text', { pathOrUrl: absolutePath })
       await navigator.clipboard.writeText(content)
       toast.success(t('message.copy.success'))
     } catch (error) {
@@ -772,6 +784,11 @@ export function ArtifactPaneView(props: ArtifactPaneViewProps) {
   }, [fileSessionDiscard])
 
   const fileTargetPath = overlaySelection ? getArtifactPaneSelectionPath(overlaySelection) : ''
+  useIpcOn('canvas.changed', (event) => {
+    if (event.absolutePath === fileTargetPath && event.mirrorPending) {
+      toast.warning(t('agent.preview_pane.edit.metadata_pending'))
+    }
+  })
   const { targets: fileOpenTargets, openTarget: openFileTarget } = useExternalOpenTargets(fileTargetPath, 'file', {
     enabled: Boolean(overlaySelection)
   })
@@ -1124,24 +1141,35 @@ export function ArtifactPaneView(props: ArtifactPaneViewProps) {
           <div data-file-edit className="relative min-h-0 flex-1 overflow-hidden">
             {editMode === 'edit' && fileSession?.status === 'ready' ? (
               <Suspense fallback={<LoadingState label={t('common.loading')} />}>
-                <FileEditor
-                  location={overlaySelection.location}
-                  // Pierre measures tab stops when it attaches, so a tab-size change remounts the editor.
-                  key={`${previewKey}:${fileSession.sessionId}:${fileSession.documentEpoch}:${paneSettings.tabSize}`}
-                  sessionKey={`artifact:${previewKey}:${fileSession.sessionId}:${fileSession.documentEpoch}`}
-                  readOnly={fileSession.readOnly}
-                  value={fileSession.draft}
-                  fileName={getPathBasename(overlaySelection.filePath)}
-                  onChange={fileSession.setDraft}
-                  wrapLines={paneSettings.wordWrap}
-                  tabSize={paneSettings.tabSize}
-                  tabIndent={paneSettings.tabIndent}
-                  indentGuides={paneSettings.indentGuides}
-                  showWhitespace={paneSettings.showWhitespace}
-                  scrollPastEnd={paneSettings.scrollPastEnd}
-                  onLineComment={onInsertSelectionReference ? handleLineComment : undefined}
-                  className="h-full"
-                />
+                {canvasResult?.ok ? (
+                  <CanvasEditor
+                    key={`${previewKey}:${fileSession.sessionId}:${fileSession.documentEpoch}`}
+                    document={canvasResult.document}
+                    workspacePath={AbsoluteFilePathSchema.parse(overlaySelection.workspacePath)}
+                    readOnly={fileSession.readOnly}
+                    onChange={(document) => fileSession.setDraft(serializeCanvasDocument(bumpCanvasRevision(document)))}
+                    className="h-full"
+                  />
+                ) : (
+                  <FileEditor
+                    location={overlaySelection.location}
+                    // Pierre measures tab stops when it attaches, so a tab-size change remounts the editor.
+                    key={`${previewKey}:${fileSession.sessionId}:${fileSession.documentEpoch}:${paneSettings.tabSize}`}
+                    sessionKey={`artifact:${previewKey}:${fileSession.sessionId}:${fileSession.documentEpoch}`}
+                    readOnly={fileSession.readOnly}
+                    value={fileSession.draft}
+                    fileName={getPathBasename(overlaySelection.filePath)}
+                    onChange={fileSession.setDraft}
+                    wrapLines={paneSettings.wordWrap}
+                    tabSize={paneSettings.tabSize}
+                    tabIndent={paneSettings.tabIndent}
+                    indentGuides={paneSettings.indentGuides}
+                    showWhitespace={paneSettings.showWhitespace}
+                    scrollPastEnd={paneSettings.scrollPastEnd}
+                    onLineComment={onInsertSelectionReference ? handleLineComment : undefined}
+                    className="h-full"
+                  />
+                )}
               </Suspense>
             ) : editMode === 'edit' && fileSession?.status === 'loading' ? (
               <div className="flex h-full items-center justify-center">
