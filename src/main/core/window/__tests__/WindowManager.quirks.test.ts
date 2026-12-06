@@ -5,6 +5,7 @@ import { application } from '@application'
 import { WindowType } from '@main/core/window/types'
 
 import { BaseService } from '../../lifecycle/BaseService'
+import { applyWindowQuirks } from '../quirks'
 
 // ─── Deterministic UUIDs ────────────────────────────────────
 
@@ -413,6 +414,25 @@ describe('WindowManager quirks — applyQuirks monkey-patching', () => {
       // bystanderId and toolbarId are used to keep the handles alive
       expect(bystanderId).toBeTruthy()
       expect(toolbarId).toBeTruthy()
+    })
+
+    it('shares one focus guard across nested hides', () => {
+      const bystander = createMockBrowserWindow()
+      allWindows.push(bystander)
+      const outer = createMockBrowserWindow()
+      const inner = createMockBrowserWindow()
+      const nativeOuterHide = outer.hide
+
+      applyWindowQuirks(outer as never, { macRestoreFocusOnHide: true }, undefined)
+      applyWindowQuirks(inner as never, { macRestoreFocusOnHide: true }, undefined)
+      nativeOuterHide.mockImplementation(() => inner.hide())
+      bystander.setFocusable.mockClear()
+
+      outer.hide()
+
+      expect(bystander.setFocusable.mock.calls.filter(([value]) => value === false)).toHaveLength(1)
+      vi.advanceTimersByTime(50)
+      expect(bystander.setFocusable.mock.calls.filter(([value]) => value === true)).toHaveLength(1)
     })
 
     it('wraps close() with the same focus guard', () => {

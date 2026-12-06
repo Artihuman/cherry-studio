@@ -32,6 +32,7 @@ export class CdpBrowserController extends BrowserPageController {
   private readonly openingWindows = new Map<string, Promise<WindowInfo>>()
   private readonly closingWindows = new Set<WindowInfo>()
   private readonly closingContents = new Set<Electron.WebContents>()
+  private readonly tabBarMessageListeners = new WeakSet<Electron.WebContents>()
 
   // Update all tab bars on theme change. Named so dispose() can unregister it —
   // nativeTheme is app-global, and one controller is created per MCP connection.
@@ -248,22 +249,29 @@ export class CdpBrowserController extends BrowserPageController {
   }
 
   private setupTabBarMessageHandler(windowInfo: WindowInfo) {
-    if (!windowInfo.tabBarView) return
+    const contents = windowInfo.tabBarView?.webContents
+    if (!contents || contents.isDestroyed()) return
 
-    windowInfo.tabBarView.webContents.on('console-message', (_event, _level, message) => {
-      try {
-        const parsed = JSON.parse(message)
-        if (parsed?.channel === 'tabbar-action' && parsed?.payload) {
-          this.handleTabBarAction(windowInfo, parsed.payload)
+    // One main-side listener per view: did-finish-load fires again on every reload.
+    if (!this.tabBarMessageListeners.has(contents)) {
+      this.tabBarMessageListeners.add(contents)
+      contents.on('console-message', (_event, _level, message) => {
+        try {
+          const parsed = JSON.parse(message)
+          if (parsed?.channel === 'tabbar-action' && parsed?.payload) {
+            this.handleTabBarAction(windowInfo, parsed.payload)
+          }
+        } catch {
+          // Not a JSON message, ignore
         }
-      } catch {
-        // Not a JSON message, ignore
-      }
-    })
+      })
+    }
 
-    windowInfo.tabBarView.webContents
+    contents
       .executeJavaScript(`
       (function() {
+        if (window.__tabBarMessageBridgeInstalled) return;
+        window.__tabBarMessageBridgeInstalled = true;
         window.addEventListener('message', function(e) {
           if (e.data && e.data.channel === 'tabbar-action') {
             console.log(JSON.stringify(e.data));

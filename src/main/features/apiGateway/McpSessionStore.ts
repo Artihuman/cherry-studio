@@ -200,7 +200,9 @@ export class McpSessionStore {
 
   private ensureSweeping(): void {
     if (this.closed || this.sweepTimer) return
-    this.sweepTimer = setInterval(() => void this.sweepIdle(), SWEEP_INTERVAL_MS)
+    this.sweepTimer = setInterval(() => {
+      this.sweepIdle().catch((error) => logger.warn('MCP idle sweep failed', { error }))
+    }, SWEEP_INTERVAL_MS)
     // Never hold the event loop open for a housekeeping timer.
     this.sweepTimer.unref?.()
   }
@@ -210,7 +212,7 @@ export class McpSessionStore {
     for (const [id, proxy] of this.modern) {
       if (proxy.lastActivityAt >= deadline) continue
       this.modern.delete(id)
-      await proxy.close()
+      await proxy.close().catch((error) => logger.warn('Failed to close idle MCP proxy', { serverId: id, error }))
     }
     const expired = [...this.sessions.values()].filter((session) => session.lastActivityAt < deadline)
     for (const session of expired) this.sessions.delete(session.id)

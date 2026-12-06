@@ -98,24 +98,6 @@ describe('composeHooks', () => {
       expect(b).toHaveBeenCalledTimes(1)
     })
 
-    it('returns retry when any onError handler requests retry', async () => {
-      const composed = composeHooks([
-        { onError: () => 'abort' },
-        { onError: () => 'retry' },
-        { onError: () => 'abort' }
-      ])
-
-      await expect(composed.onError!({ error: new Error('x') })).resolves.toBe('retry')
-    })
-
-    it('still runs handlers after one requests retry', async () => {
-      const afterRetry = vi.fn(() => 'abort' as const)
-      const composed = composeHooks([{ onError: () => 'retry' }, { onError: afterRetry }])
-
-      await expect(composed.onError!({ error: new Error('x') })).resolves.toBe('retry')
-      expect(afterRetry).toHaveBeenCalledOnce()
-    })
-
     it('isolates a throwing onError handler — later handlers still run', async () => {
       const a = vi.fn(() => {
         throw new Error('boom')

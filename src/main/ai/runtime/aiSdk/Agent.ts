@@ -310,7 +310,7 @@ export class Agent<T extends AppProviderKey = AppProviderKey> {
       }
     }
 
-    const invokeOnError = async (err: unknown): Promise<'retry' | 'abort' | void> => {
+    const invokeOnError = async (err: unknown): Promise<'abort' | void> => {
       if (!hooks.onError) return undefined
       try {
         return await hooks.onError({
@@ -495,23 +495,9 @@ export class Agent<T extends AppProviderKey = AppProviderKey> {
           params.errorContext?.providerId ?? params.providerId,
           params.errorContext?.modelId ?? params.modelId
         )
-        const action = await invokeOnError(streamError)
+        await invokeOnError(streamError)
         const failure = classifyAiSdkFailure(err)
-        if (action === 'retry') {
-          // TODO: retry logic
-          // retry is reserved for a future implementation — today the loop logs and aborts.
-          logAiFailure(
-            logger,
-            'agentLoop onError returned retry; retry not implemented — aborting',
-            streamError,
-            'agent.ai_sdk.stream',
-            failure,
-            {},
-            'warn'
-          )
-        } else {
-          logAiFailure(logger, 'agentLoop error', streamError, 'agent.ai_sdk.stream', failure)
-        }
+        logAiFailure(logger, 'agentLoop error', streamError, 'agent.ai_sdk.stream', failure)
         await settleWriter({ error: streamError })
       })
 

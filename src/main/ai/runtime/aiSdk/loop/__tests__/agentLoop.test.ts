@@ -949,7 +949,6 @@ describe('Agent', () => {
     expect(JSON.stringify(mockMainLoggerService.error.mock.calls)).not.toMatch(/object-secret|private prompt/)
   })
 
-  // ── onError returning 'retry' is not implemented: warn (not error) then abort the writer ──
   it('aborts rather than closes when the read loop throws undefined', async () => {
     mockCreateAgent.mockResolvedValue({
       stream: vi.fn().mockResolvedValue({
@@ -978,31 +977,7 @@ describe('Agent', () => {
     }
   })
 
-  it('aborts when the composed onError returns "retry"', async () => {
-    const err = new Error('stream blew up')
-    mockCreateAgent.mockResolvedValue({
-      stream: vi.fn().mockResolvedValue({
-        toUIMessageStream: () =>
-          new ReadableStream({
-            start(c) {
-              c.error(err)
-            }
-          })
-      })
-    })
-
-    const onError = vi.fn().mockReturnValue('retry')
-    const agent = await makeAgent({ hookParts: [{ onError }] })
-    const reader = agent.stream([], new AbortController().signal).getReader()
-
-    await expect(reader.read()).rejects.toBe(err)
-    // Let the IIFE's catch (invokeOnError → 'retry' branch + settleWriter) run.
-    await new Promise((resolve) => setImmediate(resolve))
-
-    expect(onError).toHaveBeenCalledTimes(1)
-  })
-
-  it('projects a structured stream failure before logging an unimplemented retry', async () => {
+  it('notifies onError once with a projected error and never logs credentials', async () => {
     const structuredError = {
       type: 'error',
       error: { message: 'You have no credits remaining.' },
@@ -1020,17 +995,19 @@ describe('Agent', () => {
       })
     })
 
-    const onError = vi.fn().mockReturnValue('retry')
+    const onError = vi.fn()
     const agent = await makeAgent({ hookParts: [{ onError }] })
     const reader = agent.stream([], new AbortController().signal).getReader()
 
     await expect(reader.read()).rejects.toBe(structuredError)
     await new Promise((resolve) => setImmediate(resolve))
 
-    expect(mockMainLoggerService.warn).toHaveBeenCalledWith(
-      'agentLoop onError returned retry; retry not implemented — aborting',
+    expect(onError).toHaveBeenCalledTimes(1)
+    expect(onError.mock.calls[0][0].error).toMatchObject({ message: 'You have no credits remaining.' })
+    expect(mockMainLoggerService.error).toHaveBeenCalledWith(
+      'agentLoop error',
       expect.objectContaining({ errorMessage: 'You have no credits remaining.', operation: 'agent.ai_sdk.stream' })
     )
-    expect(JSON.stringify(mockMainLoggerService.warn.mock.calls)).not.toMatch(/object-secret|private prompt/)
+    expect(JSON.stringify(mockMainLoggerService.error.mock.calls)).not.toMatch(/object-secret|private prompt/)
   })
 })

@@ -64,8 +64,8 @@ export interface AgentLoopHooks {
   /** Clean cancellation only; errors continue to use `onError`. */
   onAbort?: () => Promise<void> | void
 
-  /** Return 'retry' to retry the run, 'abort' to stop. Default: 'abort'. Retry is not implemented yet. */
-  onError?: (ctx: ErrorContext) => Promise<'retry' | 'abort'> | 'retry' | 'abort'
+  /** Terminal-failure notification; retries live in the model wrapper, so the return value has no effect. */
+  onError?: (ctx: ErrorContext) => Promise<'abort' | void> | 'abort' | void
 }
 
 // ── Agent options ───────────────────────────────────────────────────

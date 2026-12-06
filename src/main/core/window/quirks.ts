@@ -55,24 +55,31 @@ export function applyWindowQuirks(
     const originalClose = window.close.bind(window)
 
     window.hide = () => {
-      const guard = quirks.macRestoreFocusOnHide ? beginMacFocusGuard() : null
-      originalHide()
-      if (quirks.macClearHoverOnHide && !window.isDestroyed()) {
-        // [macOS] hacky way — because the window may not be a FOCUSED window,
-        // the hover status remains on next show. Send a synthetic mouseMove
-        // at (-1, -1) to force the hover state off.
-        window.webContents.sendInputEvent({ type: 'mouseMove', x: -1, y: -1 })
+      const guarded = quirks.macRestoreFocusOnHide
+      if (guarded) beginMacFocusGuard()
+      try {
+        originalHide()
+        if (quirks.macClearHoverOnHide && !window.isDestroyed()) {
+          // [macOS] hacky way — because the window may not be a FOCUSED window,
+          // the hover status remains on next show. Send a synthetic mouseMove
+          // at (-1, -1) to force the hover state off.
+          window.webContents.sendInputEvent({ type: 'mouseMove', x: -1, y: -1 })
+        }
+      } finally {
+        if (guarded) endMacFocusGuard()
       }
-      if (guard) endMacFocusGuard(guard)
     }
 
     // close only wraps the focus dance; hover clearing would be meaningless
     // because webContents is about to be destroyed.
     if (quirks.macRestoreFocusOnHide) {
       window.close = () => {
-        const guard = beginMacFocusGuard()
-        originalClose()
-        endMacFocusGuard(guard)
+        beginMacFocusGuard()
+        try {
+          originalClose()
+        } finally {
+          endMacFocusGuard()
+        }
       }
     }
   }
@@ -127,10 +134,13 @@ export function applyWindowQuirks(
 
 // ─── module-private helpers ──────────────────────────────────────
 
-// [macOS] a HACKY way
-// make sure other windows do not bring to front when the window is hidden
-// get all focusable windows and set them to not focusable
-function beginMacFocusGuard(): BrowserWindow[] {
+// [macOS] a HACKY way: keep other windows from coming to front while hiding.
+let macFocusGuardDepth = 0
+let macFocusGuardWindows: BrowserWindow[] = []
+
+function beginMacFocusGuard(): void {
+  // Nested guards share the outer capture; restoring early would defeat them.
+  if (macFocusGuardDepth++ > 0) return
   const focusableWindows: BrowserWindow[] = []
   for (const window of BrowserWindow.getAllWindows()) {
     if (!window.isDestroyed() && window.isVisible()) {
@@ -140,11 +150,13 @@ function beginMacFocusGuard(): BrowserWindow[] {
       }
     }
   }
-  return focusableWindows
+  macFocusGuardWindows = focusableWindows
 }
 
-// set them back to focusable after 50ms
-function endMacFocusGuard(focusableWindows: BrowserWindow[]): void {
+function endMacFocusGuard(): void {
+  if (--macFocusGuardDepth > 0) return
+  const focusableWindows = macFocusGuardWindows
+  macFocusGuardWindows = []
   setTimeout(() => {
     for (const window of focusableWindows) {
       if (!window.isDestroyed()) {

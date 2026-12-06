@@ -47,18 +47,16 @@ function chainOnError(parts: ReadonlyArray<Partial<AgentLoopHooks>>): AgentLoopH
   if (fns.length === 0) return undefined
   if (fns.length === 1) return fns[0]
   return async (ctx: ErrorContext) => {
-    let action: 'retry' | 'abort' = 'abort'
     for (const fn of fns) {
       try {
-        const r = await fn(ctx)
-        if (r === 'retry') action = 'retry'
+        await fn(ctx)
       } catch (err) {
         // A throwing handler contributes no decision; isolate it and continue
         // the chain so every handler is still invoked (mirrors chainVoid).
         logger.warn('composed onError hook threw; continuing chain', err as Error)
       }
     }
-    return action
+    return 'abort' as const
   }
 }
 

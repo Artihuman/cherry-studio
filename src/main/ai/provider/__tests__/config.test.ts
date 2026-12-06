@@ -256,6 +256,7 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
     expect(normalizedHeaders.get('user-agent')).toBe('CustomAgent/1.0')
     expect(normalizedHeaders.get('x-custom')).toBe('on')
     expect(Object.keys(headers).filter((name) => name.toLowerCase() === 'user-agent')).toHaveLength(1)
+    expect(new Headers(getCopilotTokenMock.mock.calls[0][1]).get('x-custom')).toBe('on')
   })
 
   describe('OpenCode Go session header', () => {
