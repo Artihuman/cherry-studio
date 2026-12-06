@@ -44,6 +44,21 @@ function sizedFlowchart(): MermaidLayout {
   }
 }
 
+/** One subgraph grouping A and B; C stays ungrouped. */
+function groupedFlowchart(): MermaidLayout {
+  return {
+    variant: 'flowchart',
+    nodes: [
+      { id: 'A', x: 100, y: 50, width: 100, height: 40, label: 'In group', shape: 'squareRect' },
+      { id: 'B', x: 100, y: 150, width: 100, height: 40, label: 'Also in group', shape: 'squareRect' },
+      { id: 'C', x: 400, y: 50, width: 100, height: 40, label: 'Outside', shape: 'squareRect' }
+    ],
+    edges: [{ id: 'L_B_C_0', from: 'B', to: 'C', label: null, arrow: true }],
+    // A and B span x 50..150 / y 30..170; grown by the 16px frame padding on every side.
+    frames: [{ id: 'g1', title: 'Group', nodeIds: ['A', 'B'], x: 34, y: 14, width: 132, height: 172 }]
+  }
+}
+
 function emptyLayout(): MermaidLayout {
   return { variant: 'flowchart', nodes: [], edges: [] }
 }
@@ -189,6 +204,127 @@ describe('mermaidToCanvasItems', () => {
       for (const value of [item.x, item.y, item.width, item.height]) expect(Number.isInteger(value)).toBe(true)
       expect(item.x + item.width).toBeLessThanOrEqual(result.document.width)
       expect(item.y + item.height).toBeLessThanOrEqual(result.document.height)
+    }
+  })
+
+  it('groups subgraph members into a frame that precedes the nodes it holds', () => {
+    const items = mermaidToCanvasItems(groupedFlowchart(), createEmptyCanvasDocument())
+    const frames = items.filter((item) => item.type === 'frame')
+    const [grouped, alsoGrouped, outside] = items.filter((item) => item.type === 'node')
+
+    expect(frames).toHaveLength(1)
+    // A and B span x 50..150 / y 30..170; origin (14, 34) plus the frame's own top-left (34, 14).
+    expect(frames[0]).toMatchObject({ type: 'frame', title: 'Group', x: 48, y: 48, width: 132, height: 172 })
+    expect(items[0]).toMatchObject({ type: 'frame' })
+
+    expect(grouped).toMatchObject({ type: 'node', x: MERMAID_IMPORT_PADDING, y: MERMAID_IMPORT_PADDING })
+    expect(grouped).toHaveProperty('frameId', frames[0].id)
+    expect(alsoGrouped).toHaveProperty('frameId', frames[0].id)
+    // A node outside every subgraph must not be adopted by the frame.
+    expect(outside).not.toHaveProperty('frameId')
+  })
+
+  it('keeps a grouped import schema-valid end to end', () => {
+    const result = mermaidToCanvasDocument(groupedFlowchart(), createEmptyCanvasDocument())
+
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(CanvasDocumentSchema.safeParse(result.document).success).toBe(true)
+    expect(result.document.items.map((item) => item.type)).toEqual(['frame', 'node', 'node', 'node', 'connector'])
+    for (const item of result.document.items) {
+      if (item.type === 'connector') continue
+      expect(item.x + item.width).toBeLessThanOrEqual(result.document.width)
+      expect(item.y + item.height).toBeLessThanOrEqual(result.document.height)
+    }
+  })
+
+  it('emits no frame when the diagram groups nothing', () => {
+    for (const layout of [flowchart(), mindmap()]) {
+      const frames = mermaidToCanvasItems(layout, createEmptyCanvasDocument()).filter((item) => item.type === 'frame')
+      expect(frames).toEqual([])
+    }
+  })
+
+  it('grows the board so a frame wider than the diagram still fits', () => {
+    const document = createEmptyCanvasDocument()
+    const layout: MermaidLayout = {
+      variant: 'flowchart',
+      nodes: [
+        { id: 'A', x: 100, y: 50, width: 100, height: 40, label: 'A', shape: 'squareRect' },
+        { id: 'B', x: 2_100, y: 50, width: 100, height: 40, label: 'B', shape: 'squareRect' }
+      ],
+      edges: [],
+      // The frame is the widest extent: nodes span 50..2150, the padded box spans 34..2166.
+      frames: [{ id: 'g1', title: 'Wide group', nodeIds: ['A', 'B'], x: 34, y: 14, width: 2_132, height: 92 }]
+    }
+
+    const result = mermaidToCanvasDocument(layout, document)
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.document.width).toBeGreaterThan(document.width)
+    const frame = result.document.items.find((item) => item.type === 'frame')
+    expect(frame).toMatchObject({ x: 48, width: 2_132 })
+    expect(CanvasDocumentSchema.safeParse(result.document).success).toBe(true)
+  })
+
+  it('imports a real subgraph as a frame holding exactly its members', () => {
+    // Geometry as Merman reports it for the `Backend` subgraph sample (DB, S1, S2 group; A, B, OUT do not).
+    const layout: MermaidLayout = {
+      variant: 'flowchart',
+      nodes: [
+        { id: 'A', x: 213, y: 34.5, width: 152, height: 45, label: 'Client', shape: 'squareRect' },
+        { id: 'B', x: 213, y: 182.5, width: 171, height: 171, label: 'Load Balancer', shape: 'diamond' },
+        { id: 'OUT', x: 213, y: 652.6486988847583, width: 152, height: 45, label: 'Report', shape: 'squareRect' },
+        { id: 'S1', x: 112, y: 388.5, width: 152, height: 45, label: 'Service One', shape: 'squareRect' },
+        { id: 'S2', x: 314, y: 388.5, width: 152, height: 45, label: 'Service Two', shape: 'squareRect' },
+        {
+          id: 'DB',
+          x: 213,
+          y: 513.5743494423792,
+          width: 144,
+          height: 85.14869888475837,
+          label: 'Database',
+          shape: 'cylinder'
+        }
+      ],
+      edges: [
+        { id: 'L_A_B_0', from: 'A', to: 'B', label: null, arrow: true },
+        { id: 'L_B_S1_0', from: 'B', to: 'S1', label: null, arrow: true },
+        { id: 'L_B_S2_0', from: 'B', to: 'S2', label: null, arrow: true },
+        { id: 'L_S1_DB_0', from: 'S1', to: 'DB', label: null, arrow: true },
+        { id: 'L_S2_DB_0', from: 'S2', to: 'DB', label: null, arrow: true },
+        { id: 'L_DB_OUT_0', from: 'DB', to: 'OUT', label: null, arrow: true }
+      ],
+      frames: [
+        {
+          id: 'Backend',
+          title: 'Backend',
+          nodeIds: ['DB', 'S1', 'S2'],
+          x: 20,
+          y: 350,
+          width: 386,
+          height: 222.14869888475846
+        }
+      ]
+    }
+
+    const result = mermaidToCanvasDocument(layout, createEmptyCanvasDocument())
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+
+    expect(CanvasDocumentSchema.safeParse(result.document).success).toBe(true)
+    expect(result.document.items).toHaveLength(13)
+    const frame = result.document.items[0]
+    expect(frame).toMatchObject({ type: 'frame', title: 'Backend', x: 48, y: 402, width: 386, height: 222 })
+
+    const byText = new Map(
+      result.document.items.filter((item) => item.type === 'node').map((item) => [item.text, item])
+    )
+    for (const member of ['Database', 'Service One', 'Service Two']) {
+      expect(byText.get(member)).toHaveProperty('frameId', frame.id)
+    }
+    for (const outsider of ['Client', 'Load Balancer', 'Report']) {
+      expect(byText.get(outsider)).not.toHaveProperty('frameId')
     }
   })
 

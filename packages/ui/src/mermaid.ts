@@ -3,6 +3,7 @@ export { layoutMermaid, MERMAID_LAYOUT_UNSUPPORTED } from './lib/mermaid/layout'
 export type {
   MermaidLayout,
   MermaidLayoutEdge,
+  MermaidLayoutFrame,
   MermaidLayoutNode,
   MermaidLayoutShape,
   MermaidLayoutVariant

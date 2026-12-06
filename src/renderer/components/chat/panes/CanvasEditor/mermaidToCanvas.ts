@@ -13,6 +13,9 @@ export const MERMAID_IMPORT_PADDING = 64
 /** Largest span an import may cover; the schema rejects coordinates above 10 000, so the rest is headroom. */
 const MAX_IMPORT_SPAN = 9_000
 
+/** Matches the frame title limit in `CanvasDocumentSchema`. */
+const FRAME_TITLE_MAX_LENGTH = 200
+
 const CANVAS_SHAPES: Record<MermaidLayoutShape, Extract<CanvasItem, { type: 'node' }>['shape']> = {
   squareRect: 'rectangle',
   roundedRect: 'rounded',
@@ -70,9 +73,28 @@ export function mermaidToCanvasItems(layout: MermaidLayout, document: CanvasDocu
   // Distinct ids per import: re-importing the same source must not collide with items already on the board.
   const ids = new Map<string, string>()
   const items: CanvasItem[] = []
+
+  // Frames are emitted first so the board paints them behind the nodes they group.
+  // A canvas item carries at most one frame, so if nested subgraphs claim the same node the last group wins.
+  const frameIdByNodeId = new Map<string, string>()
+  for (const frame of layout.frames ?? []) {
+    const id = crypto.randomUUID()
+    items.push({
+      id,
+      type: 'frame',
+      title: frame.title.slice(0, FRAME_TITLE_MAX_LENGTH),
+      x: Math.round(originX + frame.x * scale),
+      y: Math.round(originY + frame.y * scale),
+      width: Math.max(1, Math.round(frame.width * scale)),
+      height: Math.max(1, Math.round(frame.height * scale))
+    })
+    for (const nodeId of frame.nodeIds) frameIdByNodeId.set(nodeId, id)
+  }
+
   for (const { node, box } of boxes) {
     const id = crypto.randomUUID()
     ids.set(node.id, id)
+    const frameId = frameIdByNodeId.get(node.id)
     items.push({
       id,
       type: 'node',
@@ -82,7 +104,8 @@ export function mermaidToCanvasItems(layout: MermaidLayout, document: CanvasDocu
       x: Math.round(originX + box.left * scale),
       y: Math.round(originY + box.top * scale),
       width: Math.max(1, Math.round(box.width * scale)),
-      height: Math.max(1, Math.round(box.height * scale))
+      height: Math.max(1, Math.round(box.height * scale)),
+      ...(frameId && { frameId })
     })
   }
 

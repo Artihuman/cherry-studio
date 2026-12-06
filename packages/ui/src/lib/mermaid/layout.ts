@@ -33,10 +33,23 @@ export interface MermaidLayoutEdge {
   arrow: boolean
 }
 
+/** A grouped set of nodes (a Mermaid subgraph). Unlike nodes, `x`/`y` are the box's **top-left** corner. */
+export interface MermaidLayoutFrame {
+  id: string
+  title: string
+  nodeIds: string[]
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
 export interface MermaidLayout {
   variant: MermaidLayoutVariant
   nodes: MermaidLayoutNode[]
   edges: MermaidLayoutEdge[]
+  /** Subgraph boxes, empty when the diagram groups nothing (mindmaps never do). */
+  frames?: MermaidLayoutFrame[]
 }
 
 /* The WASM bindings return plain data; these mirrors keep the join local and typed. */
@@ -60,6 +73,23 @@ interface RawEdge {
 interface RawFamilyBlock {
   nodes?: RawNode[]
   edges?: RawEdge[]
+  clusters?: RawCluster[]
+}
+
+/** Only the identity and title are used; the cluster's own box is not trusted as a frame rectangle. */
+interface RawCluster {
+  id: string
+  title?: string | null
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+interface RawSubgraph {
+  id: string
+  title?: string | null
+  nodes?: string[]
 }
 
 interface RawLayoutResult {
@@ -86,6 +116,7 @@ interface RawSemanticEdge {
 interface RawSemantic {
   nodes?: RawSemanticNode[]
   edges?: RawSemanticEdge[]
+  subgraphs?: RawSubgraph[]
 }
 
 const FLOWCHART_BLOCK_KEY = 'FlowchartV2'
@@ -145,6 +176,47 @@ function hasArrowHead(edge: RawEdge, semanticEdge: RawSemanticEdge | undefined):
   if (edge.start_marker || edge.end_marker) return true
   const kind = semanticEdge?.type
   return typeof kind === 'string' ? kind !== 'arrow_open' : true
+}
+
+/** Breathing room between a grouped node and the box drawn around it. */
+const FRAME_PADDING = 16
+
+/**
+ * Boxes a grouped subgraph's members from their own layout geometry: Merman's cluster rectangle does not
+ * document whether `x`/`y` are its center or its corner, but node boxes are known to be centers.
+ *
+ * Nested subgraphs are not modelled — each one becomes its own frame from its direct members, so a frame
+ * inside another frame overlaps it rather than nesting as a parent.
+ */
+function buildFrames(
+  subgraphs: RawSubgraph[] | undefined,
+  clusters: RawCluster[] | undefined,
+  nodes: MermaidLayoutNode[]
+): MermaidLayoutFrame[] {
+  const nodesById = new Map(nodes.map((node) => [node.id, node]))
+  const clusterTitles = new Map((clusters ?? []).map((cluster) => [cluster.id, cluster.title]))
+  const frames: MermaidLayoutFrame[] = []
+  for (const subgraph of subgraphs ?? []) {
+    // A subgraph may list nodes that were dropped (clusters) or never laid out; only real nodes can be boxed.
+    const members = (subgraph.nodes ?? [])
+      .map((id) => nodesById.get(id))
+      .filter((node): node is MermaidLayoutNode => node !== undefined)
+    if (members.length === 0) continue
+    const left = Math.min(...members.map((node) => node.x - node.width / 2))
+    const top = Math.min(...members.map((node) => node.y - node.height / 2))
+    const right = Math.max(...members.map((node) => node.x + node.width / 2))
+    const bottom = Math.max(...members.map((node) => node.y + node.height / 2))
+    frames.push({
+      id: subgraph.id,
+      title: subgraph.title?.trim() || clusterTitles.get(subgraph.id)?.trim() || subgraph.id,
+      nodeIds: members.map((node) => node.id),
+      x: left - FRAME_PADDING,
+      y: top - FRAME_PADDING,
+      width: right - left + FRAME_PADDING * 2,
+      height: bottom - top + FRAME_PADDING * 2
+    })
+  }
+  return frames
 }
 
 /**
@@ -208,5 +280,5 @@ export async function layoutMermaid(source: string): Promise<MermaidLayout> {
       }
     })
 
-  return { variant, nodes, edges }
+  return { variant, nodes, edges, frames: buildFrames(semantic.subgraphs, block.clusters, nodes) }
 }
