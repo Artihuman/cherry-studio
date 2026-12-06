@@ -9,6 +9,9 @@ export const MERMAID_LAYOUT_UNSUPPORTED = 'unsupported-diagram'
 /** Neutral shape tokens reported by Merman; consumers map them onto their own shape vocabulary. */
 export type MermaidLayoutShape = 'squareRect' | 'roundedRect' | 'diamond' | 'cylinder' | 'circle' | 'other'
 
+/** Diagram families a canvas can express as nodes and connectors. */
+export type MermaidLayoutVariant = 'flowchart' | 'mindmap'
+
 /** A laid-out node. `x`/`y` are the node's center in layout coordinates. */
 export interface MermaidLayoutNode {
   id: string
@@ -31,6 +34,7 @@ export interface MermaidLayoutEdge {
 }
 
 export interface MermaidLayout {
+  variant: MermaidLayoutVariant
   nodes: MermaidLayoutNode[]
   edges: MermaidLayoutEdge[]
 }
@@ -68,6 +72,8 @@ interface RawSemanticNode {
   label?: string | null
   labelType?: string
   layoutShape?: string | null
+  /** Mindmap nodes report their shape here instead of in `layoutShape`. */
+  shape?: string | null
 }
 
 interface RawSemanticEdge {
@@ -83,9 +89,16 @@ interface RawSemantic {
 }
 
 const FLOWCHART_BLOCK_KEY = 'FlowchartV2'
-const SUPPORTED_DIAGRAM_PREFIX = 'flowchart'
+const FLOWCHART_DIAGRAM_PREFIX = 'flowchart'
+const MINDMAP_DIAGRAM_PREFIX = 'mindmap'
 
 const LAYOUT_SHAPES: ReadonlySet<string> = new Set(['squareRect', 'roundedRect', 'diamond', 'cylinder', 'circle'])
+
+/** Mindmap shape names fold into the tokens above so consumers keep a single shape vocabulary. */
+const SHAPE_ALIASES: Readonly<Record<string, MermaidLayoutShape>> = {
+  mindmapCircle: 'circle',
+  defaultMindmapNode: 'roundedRect'
+}
 
 function toError(error: unknown): Error {
   if (error instanceof Error) return error
@@ -113,8 +126,18 @@ function toLabel(value: string | null | undefined, labelType: string | undefined
   return text.trim() || fallback
 }
 
-function toShape(layoutShape: string | null | undefined): MermaidLayoutShape {
-  return layoutShape && LAYOUT_SHAPES.has(layoutShape) ? (layoutShape as MermaidLayoutShape) : 'other'
+function toShape(shape: string | null | undefined): MermaidLayoutShape {
+  if (!shape) return 'other'
+  if (LAYOUT_SHAPES.has(shape)) return shape as MermaidLayoutShape
+  return SHAPE_ALIASES[shape] ?? 'other'
+}
+
+/** Which canvas variant a diagram type maps onto, or null when the family cannot be drawn as nodes and edges. */
+function toVariant(diagramType: string | undefined): MermaidLayoutVariant | null {
+  if (typeof diagramType !== 'string') return null
+  if (diagramType.startsWith(FLOWCHART_DIAGRAM_PREFIX)) return 'flowchart'
+  if (diagramType.startsWith(MINDMAP_DIAGRAM_PREFIX)) return 'mindmap'
+  return null
 }
 
 /** Merman reports no marker for `-->`, so the parsed edge kind decides whether an arrowhead is drawn. */
@@ -127,6 +150,7 @@ function hasArrowHead(edge: RawEdge, semanticEdge: RawSemanticEdge | undefined):
 /**
  * Parses and lays out Mermaid source into positioned nodes and edges.
  * Geometry comes from the layout pass and text/shape from the parse pass, joined by node and edge id.
+ * Flowcharts and mindmaps share the same block shape, so one join serves both.
  *
  * The layout runs with the same text measurer and layout budget as `renderMermaidSvg`, so an import is never
  * refused for work the preview would have allowed. Theme variables are not applied here (a layout request
@@ -144,10 +168,8 @@ export async function layoutMermaid(source: string): Promise<MermaidLayout> {
   } catch (error) {
     throw toError(error)
   }
-  const diagramType = result.meta?.diagram_type
-  if (typeof diagramType !== 'string' || !diagramType.startsWith(SUPPORTED_DIAGRAM_PREFIX)) {
-    throw new Error(MERMAID_LAYOUT_UNSUPPORTED)
-  }
+  const variant = toVariant(result.meta?.diagram_type)
+  if (!variant) throw new Error(MERMAID_LAYOUT_UNSUPPORTED)
   const block = findGraphBlock(result.layout)
   if (!block?.nodes || !block.edges) throw new Error(MERMAID_LAYOUT_UNSUPPORTED)
 
@@ -166,7 +188,7 @@ export async function layoutMermaid(source: string): Promise<MermaidLayout> {
         width: node.width,
         height: node.height,
         label: toLabel(parsed?.label, parsed?.labelType, node.id),
-        shape: toShape(parsed?.layoutShape)
+        shape: toShape(parsed?.layoutShape ?? parsed?.shape)
       }
     })
 
@@ -181,9 +203,10 @@ export async function layoutMermaid(source: string): Promise<MermaidLayout> {
         from: edge.from,
         to: edge.to,
         label: toLabel(parsed?.label, parsed?.labelType, '') || null,
-        arrow: hasArrowHead(edge, parsed)
+        // Mindmap branches are undirected lines; their parsed type reads as an arrow kind, so the family decides.
+        arrow: variant === 'mindmap' ? false : hasArrowHead(edge, parsed)
       }
     })
 
-  return { nodes, edges }
+  return { variant, nodes, edges }
 }

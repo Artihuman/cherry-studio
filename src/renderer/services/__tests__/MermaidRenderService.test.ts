@@ -103,6 +103,7 @@ describe('MermaidRenderService', () => {
   it('posts a layout request and resolves it with the laid-out graph', async () => {
     const service = await loadService()
     const layout: MermaidLayout = {
+      variant: 'flowchart',
       nodes: [{ id: 'A', x: 10, y: 10, width: 40, height: 20, label: 'A', shape: 'squareRect' }],
       edges: []
     }

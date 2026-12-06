@@ -76,7 +76,7 @@ export function mermaidToCanvasItems(layout: MermaidLayout, document: CanvasDocu
     items.push({
       id,
       type: 'node',
-      variant: 'flowchart',
+      variant: layout.variant,
       shape: CANVAS_SHAPES[node.shape],
       text: node.label.slice(0, CANVAS_MAX_TEXT_LENGTH),
       x: Math.round(originX + box.left * scale),

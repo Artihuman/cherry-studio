@@ -44,13 +44,13 @@ vi.mock('react-i18next', () => ({
         'agent.preview_pane.canvas.image_unavailable': 'Image unavailable',
         'agent.preview_pane.canvas.images': 'Images',
         'agent.preview_pane.canvas.import_mermaid': 'Import Mermaid',
-        'agent.preview_pane.canvas.import_mermaid_description': 'Paste Mermaid flowchart source.',
+        'agent.preview_pane.canvas.import_mermaid_description': 'Paste Mermaid source for a flowchart or mindmap.',
         'agent.preview_pane.canvas.import_mermaid_empty': 'That diagram has no nodes to insert.',
         'agent.preview_pane.canvas.import_mermaid_failed': 'Unable to build the canvas items for that diagram.',
         'agent.preview_pane.canvas.import_mermaid_insert': 'Insert',
         'agent.preview_pane.canvas.import_mermaid_placeholder': 'flowchart TD',
         'agent.preview_pane.canvas.import_mermaid_too_many': 'The canvas cannot hold that many items.',
-        'agent.preview_pane.canvas.import_mermaid_unsupported': 'Only flowchart diagrams can be imported.',
+        'agent.preview_pane.canvas.import_mermaid_unsupported': 'Only flowchart and mindmap diagrams can be imported.',
         'agent.preview_pane.canvas.mindmap_node': 'Mind map node',
         'agent.preview_pane.canvas.next_frame': 'Next frame',
         'agent.preview_pane.canvas.previous_frame': 'Previous frame',
@@ -313,6 +313,7 @@ describe('CanvasEditor', () => {
   it('imports Mermaid flowcharts as editable nodes and connectors', async () => {
     const user = userEvent.setup()
     vi.mocked(mermaidRenderService.layout).mockResolvedValue({
+      variant: 'flowchart',
       nodes: [
         { id: 'A', x: 100, y: 50, width: 100, height: 40, label: 'Start', shape: 'squareRect' },
         { id: 'B', x: 100, y: 150, width: 100, height: 40, label: 'Done', shape: 'roundedRect' }
