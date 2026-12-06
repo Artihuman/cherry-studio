@@ -1,4 +1,5 @@
 export type { FontFaceSource } from './lib/mermaid/fonts'
+export { markdownToMindmapSource, MERMAID_MINDMAP_NO_HEADINGS } from './lib/mermaid/markdownToMindmap'
 export { layoutMermaid, MERMAID_LAYOUT_UNSUPPORTED } from './lib/mermaid/layout'
 export type {
   MermaidLayout,

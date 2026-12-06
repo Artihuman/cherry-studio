@@ -57,7 +57,11 @@ vi.mock('react-i18next', () => ({
         'agent.preview_pane.canvas.import_mermaid_empty': 'That diagram has no nodes to insert.',
         'agent.preview_pane.canvas.import_mermaid_failed': 'Unable to build the canvas items for that diagram.',
         'agent.preview_pane.canvas.import_mermaid_insert': 'Insert',
+        'agent.preview_pane.canvas.import_mermaid_kind_markdown': 'Markdown',
+        'agent.preview_pane.canvas.import_mermaid_kind_mermaid': 'Mermaid',
+        'agent.preview_pane.canvas.import_mermaid_no_headings': 'Add at least one Markdown heading to build a mindmap.',
         'agent.preview_pane.canvas.import_mermaid_placeholder': 'flowchart TD',
+        'agent.preview_pane.canvas.import_mermaid_placeholder_markdown': '# Root',
         'agent.preview_pane.canvas.import_mermaid_preview': 'Preview',
         'agent.preview_pane.canvas.import_mermaid_preview_empty': 'The diagram previews here as you type.',
         'agent.preview_pane.canvas.import_mermaid_too_many': 'The canvas cannot hold that many items.',
@@ -370,6 +374,55 @@ describe('CanvasEditor', () => {
     await user.click(screen.getByRole('button', { name: 'Insert' }))
 
     expect(await screen.findByRole('alert')).toHaveTextContent('unexpected end of input')
+    expect(currentDocument().items).toHaveLength(0)
+  })
+
+  it('imports Markdown headings as a mindmap through the same pipeline', async () => {
+    const user = userEvent.setup()
+    vi.mocked(mermaidRenderService.layout).mockResolvedValue({
+      variant: 'mindmap',
+      nodes: [
+        { id: '0', x: 200, y: 100, width: 60, height: 60, label: 'A', shape: 'circle' },
+        { id: '1', x: 330, y: 100, width: 80, height: 34, label: 'B', shape: 'roundedRect' }
+      ],
+      edges: [{ id: 'edge_0_1', from: '0', to: '1', label: null, arrow: false }]
+    })
+    vi.mocked(mermaidRenderService.render).mockResolvedValue(
+      '<svg xmlns="http://www.w3.org/2000/svg"><text>preview</text></svg>'
+    )
+    render(<CanvasHarness initialDocument={createEmptyCanvasDocument()} />)
+
+    await user.click(screen.getByRole('button', { name: 'Import Mermaid' }))
+    await user.click(screen.getByRole('button', { name: 'Markdown' }))
+    fireEvent.change(screen.getByRole('textbox', { name: 'Import Mermaid' }), {
+      target: { value: '# A\n## B' }
+    })
+    await user.click(screen.getByRole('button', { name: 'Insert' }))
+
+    await waitFor(() => expect(currentDocument().items).toHaveLength(3))
+    const [root, child] = currentDocument().items.filter((item) => item.type === 'node')
+    expect(root).toMatchObject({ variant: 'mindmap', shape: 'rounded', text: 'A' })
+    expect(child).toMatchObject({ variant: 'mindmap', text: 'B' })
+    expect(currentDocument().items.filter((item) => item.type === 'connector')).toEqual([
+      expect.objectContaining({ fromId: root.id, toId: child.id, style: 'line' })
+    ])
+    // The Markdown headings were synthesized into mindmap source before the worker saw them.
+    expect(mermaidRenderService.layout).toHaveBeenCalledWith('mindmap\n  root((A))\n    B')
+  })
+
+  it('reports missing headings instead of laying out a Markdown draft without any', async () => {
+    const user = userEvent.setup()
+    render(<CanvasHarness initialDocument={createEmptyCanvasDocument()} />)
+
+    await user.click(screen.getByRole('button', { name: 'Import Mermaid' }))
+    await user.click(screen.getByRole('button', { name: 'Markdown' }))
+    fireEvent.change(screen.getByRole('textbox', { name: 'Import Mermaid' }), {
+      target: { value: 'Just prose, no headings.' }
+    })
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Add at least one Markdown heading to build a mindmap.')
+    expect(screen.getByRole('button', { name: 'Insert' })).toBeDisabled()
+    expect(mermaidRenderService.layout).not.toHaveBeenCalled()
     expect(currentDocument().items).toHaveLength(0)
   })
 

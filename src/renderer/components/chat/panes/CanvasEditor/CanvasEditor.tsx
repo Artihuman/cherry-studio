@@ -31,7 +31,12 @@ import {
   Tooltip
 } from '@cherrystudio/ui'
 import { cn } from '@cherrystudio/ui/lib/utils'
-import { MERMAID_LAYOUT_UNSUPPORTED, resolveMermaidTheme } from '@cherrystudio/ui/mermaid'
+import {
+  MERMAID_LAYOUT_UNSUPPORTED,
+  MERMAID_MINDMAP_NO_HEADINGS,
+  markdownToMindmapSource,
+  resolveMermaidTheme
+} from '@cherrystudio/ui/mermaid'
 import { loggerService } from '@logger'
 import { ipcApi } from '@renderer/ipc'
 import { mermaidRenderService } from '@renderer/services/MermaidRenderService'
@@ -74,6 +79,9 @@ const MERMAID_IMPORT_ERROR_KEYS: Record<Extract<MermaidCanvasImportResult, { ok:
 
 /** Why debounce: without it every keystroke would queue a worker render of a half-typed diagram. */
 const MERMAID_PREVIEW_DEBOUNCE_MS = 300
+
+/** What the import dialog can do with its current draft, resolved before anything reaches the worker. */
+type MermaidDraft = { kind: 'empty' } | { kind: 'ready'; source: string } | { kind: 'no-headings' }
 
 interface CanvasEditorProps {
   document: CanvasDocument
@@ -578,7 +586,28 @@ export default function CanvasEditor({
   const mermaidPreviewRef = useRef<HTMLDivElement>(null)
   // Only the newest render may paint the preview, so a slow one cannot overwrite a fresher diagram.
   const mermaidPreviewToken = useRef(0)
-  const mermaidPreviewSource = mermaidOpen ? mermaidSource.trim() : ''
+  const [mermaidInputKind, setMermaidInputKind] = useState<'mermaid' | 'markdown'>('mermaid')
+  /**
+   * The draft the dialog acts on. A Markdown draft is synthesized into mindmap source first, so preview and
+   * import run through the same pipeline as pasted Mermaid.
+   */
+  const mermaidDraft = useMemo<MermaidDraft>(() => {
+    const text = mermaidOpen ? mermaidSource.trim() : ''
+    if (!text) return { kind: 'empty' }
+    if (mermaidInputKind === 'markdown') {
+      try {
+        return { kind: 'ready', source: markdownToMindmapSource(text) }
+      } catch (error) {
+        // The synthesizer's only failure mode is a draft without headings; anything else would be a bug.
+        if (!(error instanceof Error) || error.message !== MERMAID_MINDMAP_NO_HEADINGS) {
+          logger.error('Unexpected Markdown mindmap failure', error instanceof Error ? error : new Error(String(error)))
+        }
+        return { kind: 'no-headings' }
+      }
+    }
+    return { kind: 'ready', source: text }
+  }, [mermaidInputKind, mermaidOpen, mermaidSource])
+  const mermaidPreviewSource = mermaidDraft.kind === 'ready' ? mermaidDraft.source : ''
   const selectedItem = useMemo(
     () => currentDocument.items.find((item) => item.id === selectedId),
     [currentDocument.items, selectedId]
@@ -788,10 +817,17 @@ export default function CanvasEditor({
     }
   }
 
+  /** Switching syntax invalidates the pending preview, so the old diagram cannot flash into the new one. */
+  const switchMermaidKind = (kind: 'mermaid' | 'markdown') => {
+    if (mermaidBusy || kind === mermaidInputKind) return
+    setMermaidInputKind(kind)
+    setMermaidError(null)
+    mermaidPreviewToken.current += 1
+  }
+
   const importMermaid = async () => {
-    if (readOnly || mermaidBusy) return
-    const source = mermaidSource.trim()
-    if (!source) return
+    if (readOnly || mermaidBusy || mermaidDraft.kind !== 'ready') return
+    const source = mermaidDraft.source
     setMermaidBusy(true)
     setMermaidError(null)
     try {
@@ -1306,18 +1342,44 @@ export default function CanvasEditor({
             <DialogTitle>{t('agent.preview_pane.canvas.import_mermaid')}</DialogTitle>
             <DialogDescription>{t('agent.preview_pane.canvas.import_mermaid_description')}</DialogDescription>
           </DialogHeader>
+          <div className="flex items-center gap-1">
+            <Button
+              type="button"
+              size="sm"
+              variant={mermaidInputKind === 'mermaid' ? 'secondary' : 'ghost'}
+              aria-pressed={mermaidInputKind === 'mermaid'}
+              disabled={mermaidBusy}
+              onClick={() => switchMermaidKind('mermaid')}>
+              {t('agent.preview_pane.canvas.import_mermaid_kind_mermaid')}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant={mermaidInputKind === 'markdown' ? 'secondary' : 'ghost'}
+              aria-pressed={mermaidInputKind === 'markdown'}
+              disabled={mermaidBusy}
+              onClick={() => switchMermaidKind('markdown')}>
+              {t('agent.preview_pane.canvas.import_mermaid_kind_markdown')}
+            </Button>
+          </div>
           <Textarea.Input
             aria-label={t('agent.preview_pane.canvas.import_mermaid')}
             rows={10}
             value={mermaidSource}
-            placeholder={t('agent.preview_pane.canvas.import_mermaid_placeholder')}
+            placeholder={
+              mermaidInputKind === 'markdown'
+                ? t('agent.preview_pane.canvas.import_mermaid_placeholder_markdown')
+                : t('agent.preview_pane.canvas.import_mermaid_placeholder')
+            }
             disabled={mermaidBusy}
-            hasError={mermaidError !== null}
+            hasError={mermaidError !== null || mermaidDraft.kind === 'no-headings'}
             onChange={(event) => setMermaidSource(event.currentTarget.value)}
           />
-          {mermaidError ? (
+          {mermaidError || mermaidDraft.kind === 'no-headings' ? (
             <p role="alert" className="text-xs text-destructive">
-              {mermaidError}
+              {mermaidDraft.kind === 'no-headings'
+                ? t('agent.preview_pane.canvas.import_mermaid_no_headings')
+                : mermaidError}
             </p>
           ) : null}
           <div className="space-y-1">
@@ -1344,7 +1406,10 @@ export default function CanvasEditor({
             <Button type="button" variant="ghost" disabled={mermaidBusy} onClick={() => setMermaidOpen(false)}>
               {t('common.cancel')}
             </Button>
-            <Button type="button" disabled={mermaidBusy || !mermaidSource.trim()} onClick={() => void importMermaid()}>
+            <Button
+              type="button"
+              disabled={mermaidBusy || mermaidDraft.kind !== 'ready'}
+              onClick={() => void importMermaid()}>
               {t('agent.preview_pane.canvas.import_mermaid_insert')}
             </Button>
           </DialogFooter>
