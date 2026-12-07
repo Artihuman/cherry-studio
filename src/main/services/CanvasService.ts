@@ -75,6 +75,34 @@ function canvasFileStem(title: string): string {
 }
 
 export class CanvasService {
+  /**
+   * Per-file write queues.
+   *
+   * `atomicWriteIfUnchanged` re-reads the on-disk version before it renames, but
+   * that check and the rename are separated by awaits. Two patches that both read
+   * revision 0 therefore both pass the check and then commit in turn, silently
+   * losing the first update. Serialising the whole read→check→write sequence per
+   * file makes the second writer observe what the first one committed, so it
+   * fails with a revision conflict instead of overwriting it.
+   */
+  private readonly writeQueues = new Map<string, Promise<void>>()
+
+  /** Run `task` after every previously queued write to the same file has settled. */
+  private serializeWrite<T>(absolutePath: string, task: () => Promise<T>): Promise<T> {
+    const previous = this.writeQueues.get(absolutePath) ?? Promise.resolve()
+    // Chain off both outcomes: one failed write must not poison the queue.
+    const run = previous.then(task, task)
+    const settled = run.then(
+      () => undefined,
+      () => undefined
+    )
+    this.writeQueues.set(absolutePath, settled)
+    void settled.then(() => {
+      if (this.writeQueues.get(absolutePath) === settled) this.writeQueues.delete(absolutePath)
+    })
+    return run
+  }
+
   async createForSession(agentSessionId: string): Promise<CanvasIpcResult> {
     const session = agentSessionService.getById(agentSessionId)
     return this.create(AbsoluteFilePathSchema.parse(session.workspace.path), 'agent')
@@ -357,45 +385,50 @@ export class CanvasService {
     source: CanvasChangeSource
   ): Promise<CanvasIpcResult> {
     const { workspace, absolutePath } = await this.resolveFile(input.workspacePath, input.relativePath)
-    const snapshot = await readEditSnapshot(absolutePath)
-    const parsed = parseCanvasDocument(new TextDecoder().decode(snapshot.data))
-    if (!parsed.ok) throw new IpcError('CANVAS_INVALID_DOCUMENT', parsed.error.message, { reason: parsed.reason })
-    if (parsed.document.revision !== input.baseRevision) {
-      throw new IpcError('CANVAS_REVISION_CONFLICT', 'Canvas changed since it was read', {
-        expectedRevision: input.baseRevision,
-        currentRevision: parsed.document.revision
-      })
-    }
-    let document: CanvasDocument
-    try {
-      document = applyCanvasOperations(parsed.document, input.operations)
-    } catch (error) {
-      throw new IpcError('CANVAS_INVALID_PATCH', describeCanvasPatchFailure(error))
-    }
-    await this.validateMediaReferences(workspace.path, document)
-    const encoded = new TextEncoder().encode(serializeCanvasDocument(document))
-    try {
-      await atomicWriteIfUnchanged(absolutePath, encoded, snapshot.baseline.version, snapshot.baseline.contentHash)
-    } catch (error) {
-      if (error instanceof PathStaleVersionError) {
-        throw new IpcError('CANVAS_FILE_CONFLICT', 'Canvas file changed during patch')
+    // The snapshot read, the revision check and the atomic write have to be one
+    // uninterrupted sequence per file, or two in-flight patches both validate
+    // against the same revision and the later commit wins silently.
+    return this.serializeWrite(absolutePath, async () => {
+      const snapshot = await readEditSnapshot(absolutePath)
+      const parsed = parseCanvasDocument(new TextDecoder().decode(snapshot.data))
+      if (!parsed.ok) throw new IpcError('CANVAS_INVALID_DOCUMENT', parsed.error.message, { reason: parsed.reason })
+      if (parsed.document.revision !== input.baseRevision) {
+        throw new IpcError('CANVAS_REVISION_CONFLICT', 'Canvas changed since it was read', {
+          expectedRevision: input.baseRevision,
+          currentRevision: parsed.document.revision
+        })
       }
-      throw error
-    }
-    const relativePath = this.relativePath(workspace.path, absolutePath)
-    const sync = this.syncMirror(absolutePath, document)
-    const workspacePath = AbsoluteFilePathSchema.parse(workspace.path)
-    const result: CanvasIpcResult = {
-      id: sync.id ?? randomUUID(),
-      workspacePath,
-      relativePath,
-      absolutePath,
-      document,
-      revision: document.revision,
-      mirrorPending: sync.pending
-    }
-    this.broadcast(result, source)
-    return result
+      let document: CanvasDocument
+      try {
+        document = applyCanvasOperations(parsed.document, input.operations)
+      } catch (error) {
+        throw new IpcError('CANVAS_INVALID_PATCH', describeCanvasPatchFailure(error))
+      }
+      await this.validateMediaReferences(workspace.path, document)
+      const encoded = new TextEncoder().encode(serializeCanvasDocument(document))
+      try {
+        await atomicWriteIfUnchanged(absolutePath, encoded, snapshot.baseline.version, snapshot.baseline.contentHash)
+      } catch (error) {
+        if (error instanceof PathStaleVersionError) {
+          throw new IpcError('CANVAS_FILE_CONFLICT', 'Canvas file changed during patch')
+        }
+        throw error
+      }
+      const relativePath = this.relativePath(workspace.path, absolutePath)
+      const sync = this.syncMirror(absolutePath, document)
+      const workspacePath = AbsoluteFilePathSchema.parse(workspace.path)
+      const result: CanvasIpcResult = {
+        id: sync.id ?? randomUUID(),
+        workspacePath,
+        relativePath,
+        absolutePath,
+        document,
+        revision: document.revision,
+        mirrorPending: sync.pending
+      }
+      this.broadcast(result, source)
+      return result
+    })
   }
 
   /**

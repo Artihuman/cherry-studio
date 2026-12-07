@@ -106,6 +106,46 @@ describe('CanvasService', () => {
     expect(broadcast).toHaveBeenCalledWith('canvas.changed', expect.objectContaining({ source: 'agent', revision: 1 }))
   })
 
+  it('applies only one of two concurrent patches that share a baseRevision', async () => {
+    const created = await canvasService.create(AbsoluteFilePathSchema.parse(workspacePath))
+    broadcast.mockClear()
+
+    const patch = (id: string) =>
+      canvasService.applyPatch(
+        {
+          workspacePath: created.workspacePath,
+          relativePath: created.relativePath,
+          baseRevision: 0,
+          operations: [{ op: 'add', item: { id, type: 'rectangle', x: 20, y: 20, width: 100, height: 80 } }]
+        },
+        'agent'
+      )
+
+    // Both requests read revision 0 before either commits. Without per-file
+    // serialisation both pass the revision check and the later commit silently
+    // overwrites the earlier one — this assertion is what catches that.
+    const results = await Promise.allSettled([patch('first'), patch('second')])
+    const fulfilled = results.filter((result) => result.status === 'fulfilled')
+    const rejected = results.filter<PromiseRejectedResult>((result) => result.status === 'rejected')
+
+    expect(fulfilled).toHaveLength(1)
+    expect(rejected).toHaveLength(1)
+    expect(['CANVAS_FILE_CONFLICT', 'CANVAS_REVISION_CONFLICT']).toContain(rejected[0].reason?.code)
+
+    // The winner's document must be the one on disk, whichever promise won.
+    const winnerId = results[0].status === 'fulfilled' ? 'first' : 'second'
+
+    const stored = parseCanvasDocument(await readFile(created.absolutePath, 'utf8'))
+    expect(stored.ok).toBe(true)
+    if (!stored.ok) return
+    // Exactly one item committed, and it is the one the winner reported: no
+    // lost update, no double-apply, and the returned document matches the disk.
+    expect(stored.document.revision).toBe(1)
+    expect(stored.document.items.map((item) => item.id)).toEqual([winnerId])
+    expect(canvasService.list(workspace.id)[0]).toMatchObject({ revision: 1, itemCount: 1 })
+    expect(broadcast).toHaveBeenCalledTimes(1)
+  })
+
   it('rejects a second patch that carries the already-committed baseRevision', async () => {
     const created = await canvasService.create(AbsoluteFilePathSchema.parse(workspacePath))
     broadcast.mockClear()
