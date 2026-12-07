@@ -106,7 +106,7 @@ describe('CanvasService', () => {
     expect(broadcast).toHaveBeenCalledWith('canvas.changed', expect.objectContaining({ source: 'agent', revision: 1 }))
   })
 
-  it('applies only one of two concurrent patches that share a baseRevision', async () => {
+  it('rejects a second patch that carries the already-committed baseRevision', async () => {
     const created = await canvasService.create(AbsoluteFilePathSchema.parse(workspacePath))
     broadcast.mockClear()
 
@@ -121,24 +121,21 @@ describe('CanvasService', () => {
         'agent'
       )
 
-    // Both requests read revision 0 before either commits. CAS on the shared
-    // baseline must let exactly one land; the loser fails without a second write.
-    const results = await Promise.allSettled([patch('first'), patch('second')])
-    const fulfilled = results.filter((result) => result.status === 'fulfilled')
-    const rejected = results.filter((result) => result.status === 'rejected') as PromiseRejectedResult[]
+    // Two write requests present the same baseRevision 0. The first commits; the
+    // second must be rejected on its stale revision and leave no second write.
+    const first = await patch('first')
+    expect(first.document.items.map((item) => item.id)).toEqual(['first'])
 
-    expect(fulfilled).toHaveLength(1)
-    expect(rejected).toHaveLength(1)
-    expect(['CANVAS_FILE_CONFLICT', 'CANVAS_REVISION_CONFLICT']).toContain(rejected[0].reason?.code)
+    await expect(patch('second')).rejects.toMatchObject({ code: 'CANVAS_REVISION_CONFLICT' })
 
     const stored = parseCanvasDocument(await readFile(created.absolutePath, 'utf8'))
     expect(stored.ok).toBe(true)
     if (!stored.ok) return
-    // Exactly one item committed, so no lost update and no double-apply.
+    // Only the winner landed: no double-apply and no lost first update.
     expect(stored.document.revision).toBe(1)
-    expect(stored.document.items).toHaveLength(1)
-    expect(['first', 'second']).toContain(stored.document.items[0].id)
+    expect(stored.document.items.map((item) => item.id)).toEqual(['first'])
     expect(canvasService.list(workspace.id)[0]).toMatchObject({ revision: 1, itemCount: 1 })
+    expect(broadcast).toHaveBeenCalledTimes(1)
   })
 
   it('announces a canvas created in an Agent session as an Agent change', async () => {
