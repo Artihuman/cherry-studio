@@ -1,0 +1,10 @@
+scrcpy-server
+Copyright (C) 2017 Genymobile
+https://github.com/Genymobile/scrcpy
+
+This product bundles the scrcpy server jar (scrcpy-server v3.3.3), which is
+licensed under the Apache License, Version 2.0. See LICENSE in this directory.
+
+The jar is redistributed unmodified. It is pushed to the device at stream start
+and executes the device side of the scrcpy protocol (MediaCodec H.264 encoding),
+which Cherry Studio uses to mirror an Android screen inside the app.

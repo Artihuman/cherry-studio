@@ -148,6 +148,52 @@ describe('AndroidEmulatorPane', () => {
     unmount()
   })
 
+  it('lays the live H.264 canvas over the still frame and keeps input on the image', async () => {
+    const { container } = render(<AndroidEmulatorPane active />)
+    await waitFor(() => expect(ipcApi.request).toHaveBeenCalledWith('android.start_stream', expect.anything()))
+
+    act(() => {
+      ipcListeners.get('android.frame')?.({
+        deviceId: 'emulator-5554',
+        mimeType: 'image/png',
+        dataBase64: 'ZmFrZQ==',
+        width: 500,
+        height: 1000,
+        capturedAt: 123
+      })
+    })
+
+    const screenImg = await screen.findByAltText('Pixel 8')
+    const canvas = container.querySelector<HTMLCanvasElement>('[data-ui="android-emulator.screen-video"]')!
+    expect(canvas).not.toBeNull()
+    // Snapshot mode: canvas stays out of the way and the still image is the visible frame.
+    expect(canvas.className).toContain('hidden')
+    expect(canvas.className).toContain('pointer-events-none')
+    expect(screenImg.className).not.toContain('invisible')
+
+    act(() => {
+      ipcListeners.get('android.stream_mode')?.({
+        deviceId: 'emulator-5554',
+        mode: 'video',
+        width: 720,
+        height: 1600
+      })
+    })
+    expect(canvas.className).not.toContain('hidden')
+    await waitFor(() => expect(screenImg.className).toContain('invisible'))
+
+    act(() => {
+      ipcListeners.get('android.stream_mode')?.({
+        deviceId: 'emulator-5554',
+        mode: 'snapshot',
+        width: 0,
+        height: 0
+      })
+    })
+    await waitFor(() => expect(canvas.className).toContain('hidden'))
+    expect(screenImg.className).not.toContain('invisible')
+  })
+
   it('installs dropped APK files and manages installed apps in drawer', async () => {
     const user = userEvent.setup()
     const fileApi = window.api.file as typeof window.api.file & { getPathForFile: (file: File) => string }

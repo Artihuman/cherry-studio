@@ -24,7 +24,12 @@ const mocks = vi.hoisted(() => ({
   installSdkPackages: vi.fn(),
   createAndroidAvd: vi.fn(),
   spawnDetachedEmulator: vi.fn(),
+  openScrcpy: vi.fn(),
   broadcast: vi.fn()
+}))
+
+vi.mock('../stream/scrcpyVideoSession', () => ({
+  ScrcpyVideoSession: { open: mocks.openScrcpy }
 }))
 
 vi.mock('../adb/adbLocator', () => ({
@@ -444,5 +449,91 @@ describe('AndroidEmulatorService & IPC contract', () => {
     } finally {
       removeSpy.mockRestore()
     }
+  })
+
+  describe('stream transport', () => {
+    const packet = {
+      deviceId: 'emulator-5554',
+      kind: 'data' as const,
+      keyframe: true,
+      pts: 4200,
+      data: new Uint8Array([0, 0, 0, 1, 0x65])
+    }
+
+    function fakeScrcpySession() {
+      let handlers: { onPacket: (value: unknown) => void; onFailure: (error: Error) => void } | null = null
+      return {
+        session: {
+          size: { width: 720, height: 1600 },
+          on: vi.fn((next: typeof handlers) => {
+            handlers = next
+          }),
+          stop: vi.fn(async () => undefined),
+          emitPacket: () => handlers?.onPacket(packet),
+          fail: (error: Error) => handlers?.onFailure(error)
+        }
+      }
+    }
+
+    it('relays H.264 packets to the viewer and closes scrcpy when the last viewer leaves', async () => {
+      const { session } = fakeScrcpySession()
+      mocks.openScrcpy.mockResolvedValue(session)
+
+      service.startStream('emulator-5554', 'viewer-1')
+      await vi.waitFor(() =>
+        expect(mocks.broadcast).toHaveBeenCalledWith('android.stream_mode', {
+          deviceId: 'emulator-5554',
+          mode: 'video',
+          width: 720,
+          height: 1600
+        })
+      )
+
+      session.emitPacket()
+      expect(mocks.broadcast).toHaveBeenCalledWith('android.video_packet', packet)
+
+      service.stopStream('viewer-1')
+      await vi.waitFor(() => expect(session.stop).toHaveBeenCalled())
+    })
+
+    it('falls back to snapshot polling when the scrcpy session cannot start', async () => {
+      mocks.openScrcpy.mockRejectedValue(new Error('device does not support app_process'))
+
+      service.startStream('emulator-5554', 'viewer-1')
+      await vi.waitFor(() =>
+        expect(mocks.broadcast).toHaveBeenCalledWith('android.stream_mode', {
+          deviceId: 'emulator-5554',
+          mode: 'snapshot',
+          width: 0,
+          height: 0
+        })
+      )
+      // The JPEG safety net keeps painting after the fallback.
+      await vi.waitFor(() =>
+        expect(mocks.broadcast).toHaveBeenCalledWith(
+          'android.frame',
+          expect.objectContaining({ deviceId: 'emulator-5554' })
+        )
+      )
+
+      service.stopStream('viewer-1')
+    })
+
+    it('drops back to snapshot polling when the device side dies mid-stream', async () => {
+      const { session } = fakeScrcpySession()
+      mocks.openScrcpy.mockResolvedValue(session)
+
+      service.startStream('emulator-5554', 'viewer-1')
+      await vi.waitFor(() => expect(mocks.broadcast).toHaveBeenCalledWith('android.stream_mode', expect.objectContaining({ mode: 'video' })))
+
+      mocks.broadcast.mockClear()
+      session.fail(new Error('server exited'))
+      await vi.waitFor(() =>
+        expect(mocks.broadcast).toHaveBeenCalledWith('android.stream_mode', expect.objectContaining({ mode: 'snapshot' }))
+      )
+      expect(session.stop).toHaveBeenCalled()
+
+      service.stopStream('viewer-1')
+    })
   })
 })

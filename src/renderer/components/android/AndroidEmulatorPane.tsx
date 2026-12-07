@@ -56,6 +56,7 @@ import {
   Tooltip
 } from '@cherrystudio/ui'
 import { useAndroidEmulator } from '@renderer/hooks/android'
+import { useAndroidVideoSurface } from '@renderer/hooks/android/useAndroidVideoSurface'
 import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
 import { formatFileSize } from '@renderer/utils/file'
 import { type AndroidKeymapProfile, type AndroidMacro, DEFAULT_KEYMAP_PRESETS } from '@shared/android/gaming'
@@ -192,7 +193,11 @@ export function AndroidEmulatorPane({ active, toolbarActions }: AndroidEmulatorP
   const [remoteOpen, setRemoteOpen] = useState(false)
   const [dragOver, setDragOver] = useState(false)
 
-  const imgRef = useRef<HTMLImageElement | null>(null)
+  const video = useAndroidVideoSurface(selectedDevice?.id ?? null, active && selectedDevice?.state === 'device')
+
+  // The interactive surface: wraps the still screenshot and/or the live canvas so pointer,
+  // wheel and keyboard input keep working whichever transport is currently painting.
+  const surfaceRef = useRef<HTMLImageElement | null>(null)
   const gestureStartRef = useRef<PointerGestureStart | null>(null)
   const lastWheelAtRef = useRef(0)
   const screenHintId = useId()
@@ -205,9 +210,9 @@ export function AndroidEmulatorPane({ active, toolbarActions }: AndroidEmulatorP
 
   const mapEventToDevicePoint = useCallback(
     (clientX: number, clientY: number): { devX: number; devY: number } | null => {
-      const img = imgRef.current
-      if (!img) return null
-      const rect = img.getBoundingClientRect()
+      const surface = surfaceRef.current
+      if (!surface) return null
+      const rect = surface.getBoundingClientRect()
       if (rect.width <= 0 || rect.height <= 0) return null
       const deviceWidth = selectedDevice?.screenSize?.width ?? frame?.width ?? 1080
       const deviceHeight = selectedDevice?.screenSize?.height ?? frame?.height ?? 1920
@@ -827,7 +832,7 @@ export function AndroidEmulatorPane({ active, toolbarActions }: AndroidEmulatorP
               </div>
             )}
           </div>
-        ) : frame ? (
+        ) : frame || video.mode === 'video' ? (
           <div
             data-ui="android-emulator.screen-frame"
             style={
@@ -835,28 +840,47 @@ export function AndroidEmulatorPane({ active, toolbarActions }: AndroidEmulatorP
                 ? { width: `${screenSizePx.width}px`, height: `${screenSizePx.height}px` }
                 : scaleMode === 'fill'
                   ? { width: '100%', height: '100%' }
-                  : undefined
+                  : frame
+                    ? undefined
+                    : { aspectRatio: `${video.size?.width ?? 1080} / ${video.size?.height ?? 2400}` }
             }
             className={`relative flex items-center justify-center ${
               screenSizePx || scaleMode === 'fill' ? 'shrink-0' : 'max-h-full max-w-full'
             }`}>
             <img
-              ref={imgRef}
               tabIndex={0}
               role="application"
               aria-label={t('androidEmulator.screen.surfaceLabel', {
                 device: selectedDevice.model ?? selectedDevice.id
               })}
               aria-describedby={screenHintId}
-              src={`data:${frame.mimeType};base64,${frame.dataBase64}`}
+              src={
+                frame
+                  ? `data:${frame.mimeType};base64,${frame.dataBase64}`
+                  : 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7'
+              }
               alt={selectedDevice.model ?? selectedDevice.id}
               draggable={false}
               onPointerDown={handlePointerDown}
               onPointerUp={handlePointerUp}
               onWheel={handleScreenWheel}
               onKeyDown={handleScreenKeyDown}
+              ref={surfaceRef}
               className={`cursor-crosshair select-none rounded-lg border border-border bg-card object-contain shadow-sm outline-none focus-visible:ring-2 focus-visible:ring-primary/60 ${
-                screenSizePx || scaleMode === 'fill' ? 'h-full w-full' : 'max-h-full max-w-full'
+                screenSizePx || scaleMode === 'fill' || !frame ? 'h-full w-full' : 'max-h-full max-w-full'
+              } ${video.mode === 'video' ? 'invisible' : ''}`}
+            />
+            {/*
+              The live H.264 surface. It overlays the still image so layout, pointer mapping
+              and keyboard handling stay on the <img> (which always has a rendered frame);
+              the canvas is purely visual and never receives events.
+            */}
+            <canvas
+              ref={video.canvasRef}
+              aria-hidden
+              data-ui="android-emulator.screen-video"
+              className={`pointer-events-none absolute inset-0 h-full w-full rounded-lg object-contain ${
+                video.mode === 'video' ? '' : 'hidden'
               }`}
             />
             <span id={screenHintId} className="sr-only">
@@ -895,7 +919,7 @@ export function AndroidEmulatorPane({ active, toolbarActions }: AndroidEmulatorP
                 if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft' && e.key !== 'ArrowDown' && e.key !== 'ArrowUp')
                   return
                 e.preventDefault()
-                const rect = imgRef.current?.getBoundingClientRect()
+                const rect = surfaceRef.current?.getBoundingClientRect()
                 const baseW = screenSizePx?.width ?? rect?.width ?? 320
                 const baseH = screenSizePx?.height ?? rect?.height ?? 640
                 const aspect = baseH > 0 ? baseW / baseH : 9 / 16
@@ -906,7 +930,7 @@ export function AndroidEmulatorPane({ active, toolbarActions }: AndroidEmulatorP
               onPointerDown={(e) => {
                 e.preventDefault()
                 e.stopPropagation()
-                const rect = imgRef.current?.getBoundingClientRect()
+                const rect = surfaceRef.current?.getBoundingClientRect()
                 const startW = screenSizePx?.width ?? rect?.width ?? 320
                 const startH = screenSizePx?.height ?? rect?.height ?? 640
                 const startX = e.clientX

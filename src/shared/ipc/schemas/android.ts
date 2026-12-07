@@ -128,6 +128,35 @@ export const androidFrameSchema = z.object({
 })
 export type AndroidFrame = z.infer<typeof androidFrameSchema>
 
+/**
+ * One H.264 chunk of the live screen stream.
+ *
+ * `config` packets carry the SPS/PPS the decoder needs before the first keyframe;
+ * `data` packets are the encoded frames themselves. Both keep the raw Annex-B bytes so
+ * the renderer can hand them to WebCodecs without re-encoding.
+ */
+export const androidVideoPacketSchema = z.object({
+  deviceId: z.string().min(1),
+  kind: z.enum(['config', 'data']),
+  keyframe: z.boolean(),
+  /** Presentation timestamp in milliseconds, device clock. */
+  pts: z.number().nonnegative(),
+  data: z.custom<Uint8Array>((value) => value instanceof Uint8Array)
+})
+export type AndroidVideoPacket = z.infer<typeof androidVideoPacketSchema>
+
+/**
+ * Which transport currently feeds the pane for a device. `video` means the scrcpy
+ * stream is live; `snapshot` is the JPEG polling fallback.
+ */
+export const androidStreamModeSchema = z.object({
+  deviceId: z.string().min(1),
+  mode: z.enum(['video', 'snapshot']),
+  width: z.number().int().nonnegative(),
+  height: z.number().int().nonnegative()
+})
+export type AndroidStreamMode = z.infer<typeof androidStreamModeSchema>
+
 export const androidControlStateSchema = z.object({
   deviceId: z.string().min(1),
   ownerId: z.string().min(1),
@@ -145,6 +174,9 @@ export type AndroidSetupProgress = z.infer<typeof androidSetupProgressSchema>
 
 export type AndroidEventSchemas = {
   'android.frame': AndroidFrame
+  /** Live H.264 chunk from the scrcpy transport; carries binary payload. */
+  'android.video_packet': AndroidVideoPacket
+  'android.stream_mode': AndroidStreamMode
   'android.devices_changed': {
     devices: AndroidDeviceInfo[]
     avds: AndroidAvdInfo[]

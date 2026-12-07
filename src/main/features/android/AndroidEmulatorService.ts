@@ -55,6 +55,7 @@ import {
   validateRemoteHostPort
 } from './adb/adbClient'
 import { installManagedPlatformTools, resolveAndroidBinaries } from './adb/adbLocator'
+import { ScrcpyVideoSession } from './stream/scrcpyVideoSession'
 import {
   listDeviceFiles,
   pullFromSharedFolder,
@@ -100,6 +101,30 @@ const AVD_BOOT_COMPLETE_WAIT_MS = 45_000
 const AVD_BOOT_COMPLETE_POLL_MS = 2_000
 // Consecutive frame capture failures before a live stream gives up on a device.
 const MAX_STREAM_FAILURES = 20
+// Longest edge the scrcpy server scales to before encoding. 720p keeps text legible while
+// costing ~5 KB/frame; the pane never displays more than ~540 CSS px anyway.
+const VIDEO_STREAM_MAX_SIZE = 720
+const VIDEO_STREAM_BIT_RATE = 4_000_000
+// The scrcpy session has to push the jar and start `app_process`; if that has not produced
+// a stream by then the device is not going to cooperate and the pane falls back to polling.
+const VIDEO_STREAM_START_TIMEOUT_MS = 15_000
+
+function withTimeout<T>(task: Promise<T>, timeoutMs: number, message: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(message)), timeoutMs)
+    timer.unref?.()
+    task.then(
+      (value) => {
+        clearTimeout(timer)
+        resolve(value)
+      },
+      (error) => {
+        clearTimeout(timer)
+        reject(error)
+      }
+    )
+  })
+}
 
 export interface AndroidControlOwner {
   ownerId: string
@@ -132,6 +157,9 @@ interface StreamSession {
   inFlight: boolean
   stopped: boolean
   failures: number
+  /** `starting` until the scrcpy transport either comes up (`video`) or gives up (`snapshot`). */
+  mode: 'starting' | 'video' | 'snapshot'
+  video?: ScrcpyVideoSession
 }
 
 export interface AndroidObserveResult {
@@ -215,6 +243,7 @@ export class AndroidEmulatorService extends BaseService {
     for (const session of this.streams.values()) {
       session.stopped = true
       if (session.timer) clearTimeout(session.timer)
+      if (session.video) void session.video.stop()
     }
     this.streams.clear()
     for (const record of this.controls.values()) {
@@ -1425,14 +1454,103 @@ export class AndroidEmulatorService extends BaseService {
         intervalMs,
         inFlight: false,
         stopped: false,
-        failures: 0
+        failures: 0,
+        mode: 'starting'
       }
       this.streams.set(deviceId, session)
-      this.scheduleNextFrame(session, 0)
+      void this.startVideoStream(session)
       return
     }
     session.viewers.add(viewerId)
     session.intervalMs = Math.min(session.intervalMs, intervalMs)
+  }
+
+  /**
+   * Preferred transport: the device encodes with MediaCodec and we only relay H.264.
+   * When it cannot start (no jar, device without app_process, blocked port) the pane
+   * keeps working on the JPEG polling path it had before.
+   */
+  private async startVideoStream(session: StreamSession): Promise<void> {
+    // Seed one still frame immediately: it establishes the pane's layout box and covers the
+    // few hundred milliseconds the scrcpy server needs before the first H.264 frame lands.
+    void this.broadcastSeedFrame(session)
+    try {
+      const video = await withTimeout(
+        ScrcpyVideoSession.open({
+          deviceId: session.deviceId,
+          maxSize: VIDEO_STREAM_MAX_SIZE,
+          videoBitRate: VIDEO_STREAM_BIT_RATE
+        }),
+        VIDEO_STREAM_START_TIMEOUT_MS,
+        'scrcpy session start timed out'
+      )
+      if (this.destroyed || session.stopped) {
+        await video.stop()
+        return
+      }
+      session.mode = 'video'
+      session.video = video
+      video.on({
+        onPacket: (packet) => {
+          if (this.destroyed || session.stopped || session.viewers.size === 0) return
+          application.get('IpcApiService').broadcast('android.video_packet', packet)
+        },
+        onSize: (size) => {
+          if (this.destroyed || session.stopped) return
+          application.get('IpcApiService').broadcast('android.stream_mode', {
+            deviceId: session.deviceId,
+            mode: 'video',
+            width: size.width,
+            height: size.height
+          })
+        },
+        onFailure: (error) => {
+          logger.warn('Android video stream ended, falling back to snapshot polling', {
+            deviceId: session.deviceId,
+            error
+          })
+          void this.fallBackToSnapshot(session)
+        }
+      })
+      application.get('IpcApiService').broadcast('android.stream_mode', {
+        deviceId: session.deviceId,
+        mode: 'video',
+        width: video.size.width,
+        height: video.size.height
+      })
+    } catch (error) {
+      logger.info('Android scrcpy stream unavailable, using snapshot polling', {
+        deviceId: session.deviceId,
+        error
+      })
+      await this.fallBackToSnapshot(session)
+    }
+  }
+
+  private async broadcastSeedFrame(session: StreamSession): Promise<void> {
+    try {
+      const frame = await this.captureScreenshotDirect(session.deviceId, undefined, 'jpeg')
+      if (this.destroyed || session.stopped || session.viewers.size === 0) return
+      application.get('IpcApiService').broadcast('android.frame', frame)
+    } catch (error) {
+      logger.debug('Android seed frame capture failed', { deviceId: session.deviceId, error })
+    }
+  }
+
+  private async fallBackToSnapshot(session: StreamSession): Promise<void> {
+    if (this.destroyed || session.stopped) return
+    if (session.mode === 'snapshot') return
+    session.mode = 'snapshot'
+    const video = session.video
+    session.video = undefined
+    if (video) await video.stop()
+    application.get('IpcApiService').broadcast('android.stream_mode', {
+      deviceId: session.deviceId,
+      mode: 'snapshot',
+      width: 0,
+      height: 0
+    })
+    this.scheduleNextFrame(session, 0)
   }
 
   stopStream(viewerId: string, deviceId?: string): void {
@@ -1452,6 +1570,9 @@ export class AndroidEmulatorService extends BaseService {
     if (!session) return
     session.stopped = true
     if (session.timer) clearTimeout(session.timer)
+    const video = session.video
+    session.video = undefined
+    if (video) void video.stop()
     this.streams.delete(deviceId)
   }
 
