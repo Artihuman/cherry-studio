@@ -325,6 +325,58 @@ describe('AndroidEmulatorService & IPC contract', () => {
     }
   })
 
+  it('launches the AVD windowless by default and asks the renderer to open the Android pane', async () => {
+    vi.useFakeTimers()
+    try {
+      let listedOnce = false
+      mocks.execBinaryText.mockImplementation(async (_binary: string, args: readonly string[]) => {
+        if (args[0] === '-list-avds') return { stdout: 'Pixel_Embedded\n', stderr: '' }
+        if (args[0] === 'devices') {
+          const listed = listedOnce
+            ? 'List of devices attached\nemulator-5554\tdevice transport_id:1'
+            : 'List of devices attached\n'
+          listedOnce = true
+          return { stdout: listed, stderr: '' }
+        }
+        if (args.includes('sys.boot_completed')) return { stdout: '1\n', stderr: '' }
+        return { stdout: '', stderr: '' }
+      })
+
+      const started = service.startAvd('Pixel_Embedded')
+      await vi.advanceTimersByTimeAsync(3_000)
+      await expect(started).resolves.toEqual({ deviceId: 'emulator-5554', started: true, bootCompleted: true })
+      expect(mocks.spawnDetachedEmulator).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.arrayContaining(['-no-window']),
+        expect.anything()
+      )
+      expect(mocks.broadcast).toHaveBeenCalledWith('android.pane.open_requested', { deviceId: 'emulator-5554' })
+    } finally {
+      vi.clearAllTimers()
+      vi.useRealTimers()
+    }
+  })
+
+  it('keeps the emulator window when the caller explicitly opts out of headless', async () => {
+    vi.useFakeTimers()
+    try {
+      mocks.execBinaryText.mockImplementation(async (_binary: string, args: readonly string[]) => {
+        if (args[0] === '-list-avds') return { stdout: 'Pixel_Windowed\n', stderr: '' }
+        if (args[0] === 'devices') return { stdout: 'List of devices attached\n', stderr: '' }
+        return { stdout: '', stderr: '' }
+      })
+
+      const started = service.startAvd('Pixel_Windowed', { headless: false })
+      await vi.advanceTimersByTimeAsync(21_000)
+      await expect(started).resolves.toEqual({ started: true, pendingBoot: true })
+      const spawnArgs = mocks.spawnDetachedEmulator.mock.calls.at(-1)?.[1] as string[]
+      expect(spawnArgs).not.toContain('-no-window')
+    } finally {
+      vi.clearAllTimers()
+      vi.useRealTimers()
+    }
+  })
+
   it('reports bootCompleted only after the guest sets sys.boot_completed', async () => {
     vi.useFakeTimers()
     try {

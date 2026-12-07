@@ -12,6 +12,7 @@ import { TopicRightPane } from '../TopicRightPane'
 
 const defaultPreferenceImplementation = mockUsePreference.getMockImplementation()!
 let browserOpenListener: (payload: EventPayload<'browser.pane.open_requested'>) => void
+let androidOpenListener: (payload: EventPayload<'android.pane.open_requested'>) => void
 
 const useCommandHandlerMock = vi.hoisted(() => vi.fn())
 const topicBranchPanelModuleState = vi.hoisted(() => ({ importCount: 0 }))
@@ -98,6 +99,10 @@ vi.mock('@renderer/components/SessionBrowserView', () => ({
   SessionBrowserView: ({ toolbarActions }: { toolbarActions?: ReactNode }) => <div>Session browser{toolbarActions}</div>
 }))
 
+vi.mock('@renderer/components/android', () => ({
+  AndroidEmulatorPane: () => <div data-testid="android-pane" />
+}))
+
 vi.mock('../TopicBranchPanel', () => {
   topicBranchPanelModuleState.importCount += 1
   return {
@@ -140,6 +145,7 @@ describe('TopicRightPane', () => {
     MockUsePreferenceUtils.setPreferenceValue('app.browser.auto_open_panel', true)
     vi.spyOn(window.api.ipcApi, 'on').mockImplementation((event, listener) => {
       if (event === 'browser.pane.open_requested') browserOpenListener = listener
+      if (event === 'android.pane.open_requested') androidOpenListener = listener
       return vi.fn()
     })
     MockUsePreferenceUtils.setPreferenceValue('app.developer_mode.enabled', true)
@@ -204,6 +210,21 @@ describe('TopicRightPane', () => {
 
     expect(screen.getByTestId('right-pane')).toHaveAttribute('data-open', 'true')
     expect(screen.getByTestId('resource-list')).toBeInTheDocument()
+  })
+
+  it('surfaces the Android pane in the right column when the app starts an AVD', async () => {
+    render(
+      <TopicRightPane.Scope topicId="topic-a">
+        <TopicRightPane.Viewport />
+      </TopicRightPane.Scope>
+    )
+
+    expect(screen.getByTestId('right-pane')).toHaveAttribute('data-open', 'false')
+
+    act(() => androidOpenListener({ deviceId: 'emulator-5554' }))
+
+    expect(screen.getByTestId('right-pane')).toHaveAttribute('data-open', 'true')
+    expect(await screen.findByTestId('android-pane')).toBeInTheDocument()
   })
 
   it('hides environmental presentation without discarding topic pane intent or its visited instance', async () => {

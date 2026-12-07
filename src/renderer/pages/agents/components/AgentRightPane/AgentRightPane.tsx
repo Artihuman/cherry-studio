@@ -448,6 +448,10 @@ function AgentRightPaneActionsProvider({
     if (request.url) openBrowserUrl(request.url)
     if (autoOpenPanel) panelActions.tryOpen(BROWSER_PANE_ID, { userInitiated: false })
   })
+  // AVDs run windowless and are meant to be watched in the right column, so surface the pane.
+  useIpcOn('android.pane.open_requested', () => {
+    if (panelActions.canOpen(ANDROID_PANE_ID)) panelActions.tryOpen(ANDROID_PANE_ID, { userInitiated: false })
+  })
 
   // Invalidate in-flight artifact-open requests when the session or workspace
   // changes (and on unmount), so a late getMetadata resolution cannot restore a

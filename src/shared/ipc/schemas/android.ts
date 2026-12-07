@@ -151,6 +151,8 @@ export type AndroidEventSchemas = {
   }
   'android.controls_changed': AndroidControlState[]
   'android.setup_progress': AndroidSetupProgress
+  /** An AVD was started by the app; the renderer surfaces the Android pane for it. */
+  'android.pane.open_requested': { deviceId: string | null }
 }
 
 const deviceIdInput = z.string().min(1).max(256)

@@ -558,15 +558,26 @@ export class AndroidEmulatorService extends BaseService {
     application.get('IpcApiService').broadcast('android.devices_changed', { devices, avds })
   }
 
+  /** Ask the renderer to surface the Android pane in the conversation's right column. */
+  private requestPaneOpen(deviceId?: string): void {
+    if (this.destroyed) return
+    application.get('IpcApiService').broadcast('android.pane.open_requested', { deviceId: deviceId ?? null })
+  }
+
   async startAvd(
     name: string,
-    optionsOrHeadless: boolean | AndroidAvdLaunchOptions = false,
+    optionsOrHeadless: boolean | AndroidAvdLaunchOptions = {},
     signal?: AbortSignal
   ): Promise<{ deviceId?: string; started: boolean; pendingBoot?: boolean; bootCompleted?: boolean }> {
     const trimmed = name.trim()
     if (!trimmed) throw new Error('AVD name is required')
     const launchOptions: AndroidAvdLaunchOptions =
-      typeof optionsOrHeadless === 'boolean' ? { headless: optionsOrHeadless } : optionsOrHeadless
+      typeof optionsOrHeadless === 'boolean' ? { headless: optionsOrHeadless } : { ...optionsOrHeadless }
+    // The emulator screen is rendered inside the app's Android pane, so an app-launched AVD must
+    // not open its own OS window. Callers opt out explicitly with `headless: false`.
+    if (launchOptions.headless === undefined) {
+      launchOptions.headless = true
+    }
     const resolved = await resolveAndroidBinaries(signal)
     if (!resolved.emulatorPath) {
       throw new Error('Android emulator binary was not found. Configure Android SDK path in Settings.')
@@ -580,6 +591,7 @@ export class AndroidEmulatorService extends BaseService {
       // Nothing to launch, but the renderer still needs the (possibly stale) device list refreshed.
       await this.broadcastDevicesChanged().catch(() => undefined)
       const bootCompleted = await this.isDeviceBooted(existing.runningDeviceId, signal)
+      this.requestPaneOpen(existing.runningDeviceId)
       return { deviceId: existing.runningDeviceId, started: true, bootCompleted }
     }
 
@@ -593,6 +605,7 @@ export class AndroidEmulatorService extends BaseService {
     const knownIds = new Set(devices.map((d) => d.id))
     const deviceId = await this.waitForAvdDevice(trimmed, knownIds, AVD_BOOT_WAIT_MS, signal)
     if (deviceId) {
+      this.requestPaneOpen(deviceId)
       // adb lists the device as soon as the guest kernel is up; the launcher is still minutes
       // away. Wait for the boot flag so callers do not screenshot a blank screen.
       const bootCompleted = await this.waitForDeviceBoot(deviceId, AVD_BOOT_COMPLETE_WAIT_MS, signal)
@@ -662,6 +675,7 @@ export class AndroidEmulatorService extends BaseService {
     if (previous) clearTimeout(previous)
 
     const deadline = Date.now() + AVD_BOOT_WATCH_MS
+    let announced = false
     const tick = async (): Promise<void> => {
       this.bootWatchers.delete(avdName)
       if (this.destroyed) return
@@ -673,6 +687,10 @@ export class AndroidEmulatorService extends BaseService {
         this.findNewEmulator(attached, knownIds) ??
         (deviceId && attached.some((d) => d.id === deviceId && d.state === 'device') ? deviceId : null)
       if (online) {
+        if (!announced) {
+          announced = true
+          this.requestPaneOpen(online)
+        }
         const bootCompleted = await this.isDeviceBooted(online)
         await this.broadcastDevicesChanged().catch(() => undefined)
         if (bootCompleted) return

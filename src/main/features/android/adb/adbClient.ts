@@ -98,6 +98,11 @@ export function buildEmulatorLaunchArgs(avdName: string, options?: AndroidAvdLau
  * Errors raised by the detached process *after* it started are intentionally ignored:
  * an unhandled 'error' event would take the whole app down, and the device list is the
  * source of truth for whether the emulator actually came up.
+ *
+ * Windows note: `detached: true` there means "give the child its own console window", which
+ * pops a black console next to the app even with `windowsHide`. The emulator is spawned as a
+ * plain child instead (Windows does not reap children when the parent exits) so that neither
+ * the emulator nor the qemu process behind it shows a window.
  */
 export function spawnDetachedEmulator(
   emulatorPath: string,
@@ -106,7 +111,7 @@ export function spawnDetachedEmulator(
 ): Promise<void> {
   return new Promise((resolve, reject) => {
     const child = spawn(emulatorPath, [...args], {
-      detached: true,
+      detached: process.platform !== 'win32',
       stdio: 'ignore',
       shell: false,
       windowsHide: true,

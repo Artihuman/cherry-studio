@@ -31,6 +31,8 @@ import { WebviewSecurityProfile } from '@shared/utils/webviewSecurity'
 
 const TopicBranchPanel = lazy(() => import('./TopicBranchPanel'))
 
+const ANDROID_PANE_ID = 'android'
+
 const TracePane = lazy(() =>
   import('@renderer/components/chat/trace/TracePane').then((module) => ({ default: module.TracePane }))
 )
@@ -184,6 +186,22 @@ function TopicBrowserPaneOpener({ topicId }: { topicId?: string }) {
   return null
 }
 
+/**
+ * An AVD started by the app renders inside the right column, never in its own OS window, so the
+ * pane has to surface itself instead of waiting for the user to hunt for the shortcut.
+ */
+/**
+ * An AVD started by the app renders inside the right column, never in its own OS window, so the
+ * pane has to surface itself instead of waiting for the user to hunt for the shortcut.
+ */
+function TopicAndroidPaneOpener() {
+  const actions = useRightPanelActions()
+  useIpcOn('android.pane.open_requested', () => {
+    actions.tryOpen(ANDROID_PANE_ID, { userInitiated: false })
+  })
+  return null
+}
+
 function TopicTraceRightPanel({ active, scope }: RightPanelComponentProps<TopicRightPanelScope>) {
   if (!active) return null
   return (
@@ -205,7 +223,6 @@ function TopicProfileRightPanel({ scope }: RightPanelComponentProps<TopicRightPa
 
 /** Stable capability declarations; catalog order is the fallback order. */
 const TRACE_PANE_ID = 'trace'
-const ANDROID_PANE_ID = 'android'
 const TOPIC_RESOURCE_PANE_CAPABILITY = createResourcePaneCapability<TopicRightPanelScope>()
 const TOPIC_TRACE_PANE_CAPABILITY = {
   component: TopicTraceRightPanel,
@@ -321,6 +338,7 @@ function TopicRightPaneProvider({
       userOpenIntentSeq={userOpenIntentSeq}
       present={present}>
       <TopicBrowserPaneOpener topicId={topicId} />
+      <TopicAndroidPaneOpener />
       <ResourcePaneLocateOpener revealRequest={revealRequest} />
       <TopicBranchLiveStateStoreContext value={storeRef.current}>{children}</TopicBranchLiveStateStoreContext>
     </RightPanelProvider>
