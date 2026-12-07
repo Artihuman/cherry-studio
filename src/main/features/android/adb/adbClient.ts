@@ -90,19 +90,40 @@ export function buildEmulatorLaunchArgs(avdName: string, options?: AndroidAvdLau
   return args
 }
 
-export function spawnDetachedEmulator(emulatorPath: string, args: readonly string[], env?: NodeJS.ProcessEnv): void {
-  const child = spawn(emulatorPath, [...args], {
-    detached: true,
-    stdio: 'ignore',
-    shell: false,
-    windowsHide: true,
-    env: env ?? process.env
+/**
+ * Launches the emulator detached from the app process.
+ *
+ * Resolves once the OS has handed the process off to the shell, and rejects when the
+ * binary cannot be executed at all (missing emulator, no execute permission, bad path).
+ * Errors raised by the detached process *after* it started are intentionally ignored:
+ * an unhandled 'error' event would take the whole app down, and the device list is the
+ * source of truth for whether the emulator actually came up.
+ */
+export function spawnDetachedEmulator(
+  emulatorPath: string,
+  args: readonly string[],
+  env?: NodeJS.ProcessEnv
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(emulatorPath, [...args], {
+      detached: true,
+      stdio: 'ignore',
+      shell: false,
+      windowsHide: true,
+      env: env ?? process.env
+    })
+
+    child.once('error', (error) => {
+      reject(new Error(`Failed to execute "${emulatorPath}": ${error.message}`))
+    })
+
+    child.once('spawn', () => {
+      child.removeAllListeners('error')
+      child.on('error', () => {})
+      child.unref()
+      resolve()
+    })
   })
-  // A missing/undeletable emulator binary emits 'error' asynchronously. Without a
-  // listener Node throws an uncaught exception and takes the whole app down; the
-  // device list simply stays empty, which the UI already reports as "no device".
-  child.on('error', () => {})
-  child.unref()
 }
 
 export function isRemoteSerial(serial: string): boolean {

@@ -23,6 +23,7 @@ const mocks = vi.hoisted(() => ({
   listInstalledSdkPackages: vi.fn(),
   installSdkPackages: vi.fn(),
   createAndroidAvd: vi.fn(),
+  spawnDetachedEmulator: vi.fn(),
   broadcast: vi.fn()
 }))
 
@@ -42,7 +43,8 @@ vi.mock('../sdk/sdkManager', async (original) => ({
 
 vi.mock('../adb/adbClient', async (original) => ({
   ...(await original<typeof AdbClientModule>()),
-  execBinaryText: mocks.execBinaryText
+  execBinaryText: mocks.execBinaryText,
+  spawnDetachedEmulator: mocks.spawnDetachedEmulator
 }))
 
 vi.mock('../observation/screenCapture', () => ({
@@ -112,6 +114,7 @@ describe('AndroidEmulatorService & IPC contract', () => {
       truncated: false
     })
     mocks.sendTap.mockResolvedValue(undefined)
+    mocks.spawnDetachedEmulator.mockResolvedValue(undefined)
 
     service = new AndroidEmulatorService()
     MockApplicationUtils.setService('AndroidEmulatorService', service)
@@ -277,5 +280,59 @@ describe('AndroidEmulatorService & IPC contract', () => {
       'android.setup_progress',
       expect.objectContaining({ step: 'done', percent: 100 })
     )
+  })
+
+  it('surfaces emulator spawn failures instead of reporting a started AVD', async () => {
+    mocks.execBinaryText.mockImplementation(async (_binary: string, args: readonly string[]) => {
+      if (args[0] === '-list-avds') return { stdout: 'Pixel_Test\n', stderr: '' }
+      return { stdout: '', stderr: '' }
+    })
+    mocks.spawnDetachedEmulator.mockRejectedValueOnce(new Error('Failed to execute "emulator": spawn ENOENT'))
+
+    await expect(service.startAvd('Pixel_Test')).rejects.toThrow(/Failed to launch Android emulator "Pixel_Test"/)
+  })
+
+  it('answers with pendingBoot while the guest boots and broadcasts when it appears', async () => {
+    vi.useFakeTimers()
+    try {
+      let deviceOnline = false
+      mocks.execBinaryText.mockImplementation(async (_binary: string, args: readonly string[]) => {
+        if (args[0] === '-list-avds') return { stdout: 'Pixel_Slow\n', stderr: '' }
+        if (args[0] === 'devices') {
+          const listed = deviceOnline
+            ? 'List of devices attached\nemulator-5554\tdevice transport_id:1'
+            : 'List of devices attached\n'
+          return { stdout: listed, stderr: '' }
+        }
+        return { stdout: '', stderr: '' }
+      })
+
+      const started = service.startAvd('Pixel_Slow')
+      await vi.advanceTimersByTimeAsync(21_000)
+      await expect(started).resolves.toEqual({ started: true, pendingBoot: true })
+
+      deviceOnline = true
+      await vi.advanceTimersByTimeAsync(4_000)
+      expect(mocks.broadcast).toHaveBeenCalledWith(
+        'android.devices_changed',
+        expect.objectContaining({
+          devices: expect.arrayContaining([expect.objectContaining({ id: 'emulator-5554', state: 'device' })])
+        })
+      )
+    } finally {
+      vi.clearAllTimers()
+      vi.useRealTimers()
+    }
+  })
+
+  it('detaches the abort listener after a macro wait step finishes', async () => {
+    const removeSpy = vi.spyOn(AbortSignal.prototype, 'removeEventListener')
+    try {
+      const result = await service.runMacro(OWNER, 'emulator-5554', [{ type: 'wait', ms: 60 }])
+      expect(result).toEqual({ executedSteps: 1 })
+      expect(removeSpy).toHaveBeenCalledWith('abort', expect.any(Function))
+    } finally {
+      removeSpy.mockRestore()
+    }
   })
 })

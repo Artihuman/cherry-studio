@@ -88,6 +88,13 @@ const AI_OBSERVE_MAX_WIDTH = 720
 const STREAM_MAX_WIDTH = 540
 const DEFAULT_STREAM_INTERVAL_MS = 120
 const MAX_SHELL_OUTPUT_CHARS = 32_000
+// How long startAvd waits for the guest before answering with `pendingBoot`.
+const AVD_BOOT_WAIT_MS = 20_000
+// How long the background watcher keeps polling after that, and its poll interval.
+const AVD_BOOT_WATCH_MS = 180_000
+const AVD_BOOT_POLL_MS = 3_000
+// Consecutive frame capture failures before a live stream gives up on a device.
+const MAX_STREAM_FAILURES = 20
 
 export interface AndroidControlOwner {
   ownerId: string
@@ -119,6 +126,7 @@ interface StreamSession {
   timer?: ReturnType<typeof setTimeout>
   inFlight: boolean
   stopped: boolean
+  failures: number
 }
 
 export interface AndroidObserveResult {
@@ -175,6 +183,7 @@ export class AndroidEmulatorService extends BaseService {
   private readonly snapshots = new Map<string, DeviceSnapshot>()
   private readonly controls = new Map<string, DeviceControlRecord>()
   private readonly streams = new Map<string, StreamSession>()
+  private readonly bootWatchers = new Map<string, ReturnType<typeof setTimeout>>()
   private installPromise: Promise<{ adbPath: string; adbVersion: string | null }> | null = null
   private cmdlineInstallPromise: Promise<{ sdkRoot: string; sdkManagerPath: string; avdManagerPath: string }> | null =
     null
@@ -194,6 +203,10 @@ export class AndroidEmulatorService extends BaseService {
   protected async onDestroy(): Promise<void> {
     this.destroyed = true
     this.mediaManager.dispose()
+    for (const timer of this.bootWatchers.values()) {
+      clearTimeout(timer)
+    }
+    this.bootWatchers.clear()
     for (const session of this.streams.values()) {
       session.stopped = true
       if (session.timer) clearTimeout(session.timer)
@@ -544,7 +557,7 @@ export class AndroidEmulatorService extends BaseService {
     name: string,
     optionsOrHeadless: boolean | AndroidAvdLaunchOptions = false,
     signal?: AbortSignal
-  ): Promise<{ deviceId?: string; started: boolean }> {
+  ): Promise<{ deviceId?: string; started: boolean; pendingBoot?: boolean }> {
     const trimmed = name.trim()
     if (!trimmed) throw new Error('AVD name is required')
     const launchOptions: AndroidAvdLaunchOptions =
@@ -564,29 +577,79 @@ export class AndroidEmulatorService extends BaseService {
 
     const args = buildEmulatorLaunchArgs(trimmed, launchOptions)
     const sdkEnv = resolved.sdkRoot ? buildSdkEnv(resolved.sdkRoot, resolved.javaPath) : undefined
-    spawnDetachedEmulator(resolved.emulatorPath, args, sdkEnv)
+    await spawnDetachedEmulator(resolved.emulatorPath, args, sdkEnv).catch((error: unknown) => {
+      const message = error instanceof Error ? error.message : String(error)
+      throw new Error(`Failed to launch Android emulator "${trimmed}": ${message}`)
+    })
 
     const knownIds = new Set(devices.map((d) => d.id))
-    const deadline = Date.now() + 20_000
+    const deviceId = await this.waitForAvdDevice(trimmed, knownIds, AVD_BOOT_WAIT_MS, signal)
+    await this.broadcastDevicesChanged().catch(() => undefined)
+    if (deviceId) {
+      return { deviceId, started: true }
+    }
+
+    // The process is running but the guest has not finished booting yet. Keep watching in
+    // the background and broadcast once it shows up instead of pretending the device is ready.
+    this.watchAvdBoot(trimmed, knownIds)
+    return { started: true, pendingBoot: true }
+  }
+
+  private async waitForAvdDevice(
+    avdName: string,
+    knownIds: ReadonlySet<string>,
+    timeoutMs: number,
+    signal?: AbortSignal
+  ): Promise<string | null> {
+    const deadline = Date.now() + timeoutMs
     while (Date.now() < deadline && !signal?.aborted) {
       await new Promise((resolve) => setTimeout(resolve, 1_500))
       const next = await this.listDevicesAndAvds(signal).catch(() => null)
-      const matchedAvd = next?.avds.find((a) => a.name === trimmed && a.runningDeviceId)
-      if (matchedAvd?.runningDeviceId) {
-        await this.broadcastDevicesChanged().catch(() => undefined)
-        return { deviceId: matchedAvd.runningDeviceId, started: true }
-      }
-      const newEmulator = next?.devices.find(
-        (d) => d.id.startsWith('emulator-') && d.state === 'device' && !knownIds.has(d.id)
-      )
-      if (newEmulator) {
-        await this.broadcastDevicesChanged().catch(() => undefined)
-        return { deviceId: newEmulator.id, started: true }
-      }
+      const matchedAvd = next?.avds.find((a) => a.name === avdName && a.runningDeviceId)
+      if (matchedAvd?.runningDeviceId) return matchedAvd.runningDeviceId
+      const newEmulator = this.findNewEmulator(next?.devices ?? [], knownIds)
+      if (newEmulator) return newEmulator
     }
+    return null
+  }
 
-    await this.broadcastDevicesChanged().catch(() => undefined)
-    return { started: true }
+  private findNewEmulator(devices: readonly AndroidDeviceInfo[], knownIds: ReadonlySet<string>): string | null {
+    const device = devices.find((d) => d.id.startsWith('emulator-') && d.state === 'device' && !knownIds.has(d.id))
+    return device?.id ?? null
+  }
+
+  private watchAvdBoot(avdName: string, knownIds: ReadonlySet<string>): void {
+    if (this.destroyed) return
+    const previous = this.bootWatchers.get(avdName)
+    if (previous) clearTimeout(previous)
+
+    const deadline = Date.now() + AVD_BOOT_WATCH_MS
+    const tick = async (): Promise<void> => {
+      this.bootWatchers.delete(avdName)
+      if (this.destroyed) return
+      const next = await this.listDevicesAndAvds().catch(() => null)
+      const matchedAvd = next?.avds.find((a) => a.name === avdName && a.runningDeviceId)
+      const online = matchedAvd?.runningDeviceId ?? this.findNewEmulator(next?.devices ?? [], knownIds)
+      if (online) {
+        await this.broadcastDevicesChanged().catch(() => undefined)
+        return
+      }
+      if (Date.now() >= deadline) {
+        logger.warn('AVD did not come online before the boot watch timed out', { avdName })
+        await this.broadcastDevicesChanged().catch(() => undefined)
+        return
+      }
+      this.scheduleBootWatch(avdName, tick)
+    }
+    this.scheduleBootWatch(avdName, tick)
+  }
+
+  private scheduleBootWatch(avdName: string, tick: () => Promise<void>): void {
+    const timer = setTimeout(() => {
+      void tick()
+    }, AVD_BOOT_POLL_MS)
+    timer.unref?.()
+    this.bootWatchers.set(avdName, timer)
   }
 
   async stopEmulator(deviceId: string, signal?: AbortSignal): Promise<void> {
@@ -1103,15 +1166,16 @@ export class AndroidEmulatorService extends BaseService {
             break
           case 'wait':
             await new Promise<void>((resolve, reject) => {
-              const timer = setTimeout(resolve, step.ms)
-              signal?.addEventListener(
-                'abort',
-                () => {
-                  clearTimeout(timer)
-                  reject(new Error('Macro execution aborted'))
-                },
-                { once: true }
-              )
+              const onAbort = (): void => {
+                clearTimeout(timer)
+                reject(new Error('Macro execution aborted'))
+              }
+              const timer = setTimeout(() => {
+                // A long-lived control signal would otherwise accumulate one listener per wait step.
+                signal?.removeEventListener('abort', onAbort)
+                resolve()
+              }, step.ms)
+              signal?.addEventListener('abort', onAbort, { once: true })
             })
             break
         }
@@ -1293,7 +1357,8 @@ export class AndroidEmulatorService extends BaseService {
         viewers: new Set([viewerId]),
         intervalMs,
         inFlight: false,
-        stopped: false
+        stopped: false,
+        failures: 0
       }
       this.streams.set(deviceId, session)
       this.scheduleNextFrame(session, 0)
@@ -1338,17 +1403,28 @@ export class AndroidEmulatorService extends BaseService {
     const started = Date.now()
     try {
       const frame = await this.captureScreenshotDirect(session.deviceId, undefined, 'jpeg')
+      session.failures = 0
       if (!this.destroyed && !session.stopped && session.viewers.size > 0) {
         application.get('IpcApiService').broadcast('android.frame', frame)
       }
     } catch (error) {
+      session.failures += 1
       logger.debug('Android stream frame capture failed', { deviceId: session.deviceId, error })
+      if (session.failures >= MAX_STREAM_FAILURES) {
+        // The device is gone or wedged; polling it forever just burns adb calls.
+        logger.warn('Stopping Android stream after repeated frame capture failures', {
+          deviceId: session.deviceId,
+          failures: session.failures
+        })
+        this.stopDeviceStream(session.deviceId)
+        return
+      }
     } finally {
       session.inFlight = false
-      const elapsed = Date.now() - started
-      const nextDelay = Math.max(40, session.intervalMs - elapsed)
-      this.scheduleNextFrame(session, nextDelay)
     }
+    const elapsed = Date.now() - started
+    const nextDelay = Math.max(40, session.intervalMs - elapsed)
+    this.scheduleNextFrame(session, nextDelay)
   }
 
   createMcpEndpoint(owner: AndroidControlOwner): BuiltinMcpEndpoint {

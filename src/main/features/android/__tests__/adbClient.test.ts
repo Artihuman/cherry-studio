@@ -111,9 +111,10 @@ describe('adbClient parsers & validators', () => {
     expect(() => validateApkPath(path.join(dir, 'missing.apk'))).toThrow(/not found/)
   })
 
-  it('does not crash when the emulator binary cannot be spawned', async () => {
-    spawnDetachedEmulator(path.join(os.tmpdir(), 'cherry-missing-emulator.exe'), ['-avd', 'missing'])
-    await new Promise((resolve) => setTimeout(resolve, 100))
+  it('reports spawn failures without crashing the app', async () => {
+    await expect(
+      spawnDetachedEmulator(path.join(os.tmpdir(), 'cherry-missing-emulator.exe'), ['-avd', 'missing'])
+    ).rejects.toThrow(/Failed to execute/)
   })
 
   it('parses adb version and screen sizes', () => {

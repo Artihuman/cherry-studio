@@ -247,7 +247,9 @@ export const androidRequestSchemas = {
     }),
     output: z.object({
       deviceId: z.string().optional(),
-      started: z.boolean()
+      started: z.boolean(),
+      // The emulator process launched but the guest has not finished booting yet.
+      pendingBoot: z.boolean().optional()
     })
   }),
   'android.stop_emulator': defineRoute({
