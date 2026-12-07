@@ -6,6 +6,7 @@ import {
   ChevronRight,
   ChevronUp,
   Copy,
+  Download,
   FileCode2,
   GitBranch,
   Hand,
@@ -30,6 +31,7 @@ import {
   X
 } from 'lucide-react'
 import {
+  memo,
   useCallback,
   useEffect,
   useMemo,
@@ -99,6 +101,7 @@ import {
   updateCanvasText,
   type CanvasDocument
 } from './canvasDocument'
+import { exportCanvas } from './canvasExport'
 import { snapCanvasRect, type CanvasSnapGuide } from './canvasSnap'
 import {
   boardViewport,
@@ -254,7 +257,7 @@ function itemLabel(item: PositionedItem, index: number, t: (key: string) => stri
   return `${t(key)} ${index + 1}`
 }
 
-function CanvasItem({
+const CanvasItem = memo(function CanvasItem({
   index,
   item,
   workspacePath,
@@ -396,7 +399,7 @@ function CanvasItem({
       ) : null}
     </g>
   )
-}
+})
 
 /** Shared failure UI for canvas media; HTML so the retry button stays a real control. */
 function ItemLoadFailure({ label, onRetry }: { label: string; onRetry: () => void }) {
@@ -673,7 +676,7 @@ function CanvasMedia({
   )
 }
 
-function CanvasConnector({
+const CanvasConnector = memo(function CanvasConnector({
   connector,
   items,
   selected,
@@ -735,7 +738,7 @@ function CanvasConnector({
       ) : null}
     </g>
   )
-}
+})
 
 export default function CanvasEditor({
   document,
@@ -1068,6 +1071,17 @@ export default function CanvasEditor({
 
   const canAdd = !readOnly && currentDocument.items.length < CANVAS_MAX_ITEMS
 
+  const handleExport = async (format: 'png' | 'svg') => {
+    if (!svgRef.current) return
+    try {
+      await exportCanvas(svgRef.current, currentDocument, undefined, format)
+      toast.success(t('agent.preview_pane.canvas.export_success'))
+    } catch (error) {
+      logger.error('Failed to export canvas', { format, error })
+      toast.error(t('agent.preview_pane.canvas.export_failed'))
+    }
+  }
+
   const addRectangle = () => {
     if (!canAdd) return
     const item = {
@@ -1277,61 +1291,69 @@ export default function CanvasEditor({
    */
   const focusBoard = () => rootRef.current?.focus({ preventScroll: true })
 
-  const handlePointerDown = (event: ReactPointerEvent<SVGGElement>, item: PositionedItem) => {
-    // A pan gesture owns the pointer; let it bubble to the board instead of starting a drag.
-    if (panMode || spacePressed || event.button === 1) return
-    if (readOnly) {
-      // Viewers cannot edit, but they still need to inspect an item's properties.
+  const handlePointerDown = useCallback(
+    (event: ReactPointerEvent<SVGGElement>, item: PositionedItem) => {
+      // A pan gesture owns the pointer; let it bubble to the board instead of starting a drag.
+      if (panMode || spacePressed || event.button === 1) return
+      if (readOnly) {
+        // Viewers cannot edit, but they still need to inspect an item's properties.
+        setSelectedId(item.id)
+        if (item.type === 'frame') setActiveFrameId(item.id)
+        return
+      }
+      focusBoard()
+      if ((event.target as Element).closest('audio, video')) {
+        setSelectedId(item.id)
+        return
+      }
+      event.preventDefault()
+      event.stopPropagation()
+      if (connectMode) {
+        if (item.type !== 'node') {
+          setSelectedId(item.id)
+          return
+        }
+        if (!connectingFrom) {
+          setConnectingFrom(item.id)
+          setSelectedId(item.id)
+          return
+        }
+        if (connectingFrom !== item.id) {
+          const connector = createConnectorItem(connectingFrom, item.id)
+          commit(addCanvasItem(documentRef.current, connector))
+          setSelectedId(connector.id)
+        }
+        setConnectMode(false)
+        setConnectingFrom(null)
+        setConnectPointer(null)
+        return
+      }
+      const { scaleX, scaleY } = measureScale()
+      dragRef.current = {
+        mode: 'move',
+        itemId: item.id,
+        originX: item.x,
+        originY: item.y,
+        originWidth: item.width,
+        originHeight: item.height,
+        startClientX: event.clientX,
+        startClientY: event.clientY,
+        scaleX,
+        scaleY,
+        before: documentRef.current,
+        moved: false
+      }
       setSelectedId(item.id)
       if (item.type === 'frame') setActiveFrameId(item.id)
-      return
-    }
-    focusBoard()
-    if ((event.target as Element).closest('audio, video')) {
-      setSelectedId(item.id)
-      return
-    }
-    event.preventDefault()
-    event.stopPropagation()
-    if (connectMode) {
-      if (item.type !== 'node') {
-        setSelectedId(item.id)
-        return
-      }
-      if (!connectingFrom) {
-        setConnectingFrom(item.id)
-        setSelectedId(item.id)
-        return
-      }
-      if (connectingFrom !== item.id) {
-        const connector = createConnectorItem(connectingFrom, item.id)
-        commit(addCanvasItem(documentRef.current, connector))
-        setSelectedId(connector.id)
-      }
-      setConnectMode(false)
-      setConnectingFrom(null)
-      setConnectPointer(null)
-      return
-    }
-    const { scaleX, scaleY } = measureScale()
-    dragRef.current = {
-      mode: 'move',
-      itemId: item.id,
-      originX: item.x,
-      originY: item.y,
-      originWidth: item.width,
-      originHeight: item.height,
-      startClientX: event.clientX,
-      startClientY: event.clientY,
-      scaleX,
-      scaleY,
-      before: documentRef.current,
-      moved: false
-    }
-    setSelectedId(item.id)
-    if (item.type === 'frame') setActiveFrameId(item.id)
-    event.currentTarget.setPointerCapture?.(event.pointerId)
-  }
+      event.currentTarget.setPointerCapture?.(event.pointerId)
+    },
+    [panMode, spacePressed, readOnly, focusBoard, connectMode, connectingFrom, commit, measureScale]
+  )
+
+  const selectFrame = useCallback((id: string) => {
+    setSelectedId(id)
+    setActiveFrameId(id)
+  }, [])
 
   const beginResize = (event: ReactPointerEvent<SVGRectElement>, item: PositionedItem) => {
     if (readOnly) return
@@ -1681,6 +1703,12 @@ export default function CanvasEditor({
           onClick={redo}>
           <Redo2 size={16} />
         </ToolButton>
+        <ToolButton label={t('agent.preview_pane.canvas.export_png')} onClick={() => void handleExport('png')}>
+          <Download size={16} />
+        </ToolButton>
+        <ToolButton label={t('agent.preview_pane.canvas.export_svg')} onClick={() => void handleExport('svg')}>
+          <FileCode2 size={16} />
+        </ToolButton>
         <ToolButton
           label={t('agent.preview_pane.canvas.delete')}
           disabled={readOnly || !selectedItem}
@@ -1752,10 +1780,7 @@ export default function CanvasEditor({
                         selected={selectedId === item.id}
                         connectSource={connectingFrom === item.id}
                         readOnly={readOnly}
-                        onSelect={(id) => {
-                          setSelectedId(id)
-                          setActiveFrameId(id)
-                        }}
+                        onSelect={selectFrame}
                         onPointerDown={handlePointerDown}
                         onContextMenu={setSelectedId}
                       />
