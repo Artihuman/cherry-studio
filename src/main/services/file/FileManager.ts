@@ -139,9 +139,8 @@ import type { ContentHash, DanglingState, FileEntry, FileEntryId } from '@shared
 import { CleanupPolicySchema, FileEntryIdSchema } from '@shared/data/types/file'
 import { fileErrorCodes } from '@shared/ipc/errors/file'
 import { IpcError } from '@shared/ipc/errors/IpcError'
-import { type CreateInternalEntryInput, createInternalEntryInputSchema } from '@shared/ipc/schemas/file'
+import { type CreateInternalEntryInput } from '@shared/ipc/schemas/file'
 import type { FileEditRead } from '@shared/ipc/schemas/fileEdit'
-import { IpcChannel } from '@shared/IpcChannel'
 import type {
   AbsoluteFilePath,
   BatchCreateResult,
@@ -685,7 +684,7 @@ export interface IFileManager {
    * failed run as a healthy zero; the cleanup pass's own outcome rides in
    * `entryCleanup` without affecting the umbrella `outcome`.
    *
-   * Caller-initiated maintenance via IPC (`File_RunSweep`), which no renderer
+   * Caller-initiated maintenance via IpcApi (`file.run_sweep`), which no renderer
    * code calls today. Reclamation does not depend on it: the entry pass and the
    * FS sweep both run unattended from the idle tick (`entryCleanupTick` /
    * `fileSweepTick`). This method stays the on-demand "report everything"
@@ -782,7 +781,6 @@ export class FileManager extends BaseService implements IFileManager {
       fileManagerLogger.info('content metadata generation applied', { invalidated: generation.invalidated })
     }
     await this.deps.danglingCache.initFromDb()
-    this.registerIpcHandlers()
     application.get('JobManager').registerHandler('file.contenthash-backfill', this.contentHashBackfillJobHandler)
 
     // Previous-session backlog (crashed sends, pre-upgrade leaks) — ungated.
@@ -857,7 +855,7 @@ export class FileManager extends BaseService implements IFileManager {
    *
    * The cleanup pass above *manufactures* this class of orphan on every run, so
    * without a scheduled sweep those blobs leak permanently: `runSweep()` is the
-   * only other caller and it is reachable solely through the `File_RunSweep`
+   * only other caller and it is reachable solely through the `file.run_sweep`
    * IPC, which is exposed on preload but invoked by no renderer code and never
    * runs at startup.
    *
@@ -922,36 +920,6 @@ export class FileManager extends BaseService implements IFileManager {
     this.temporaryReferences.clear()
   }
 
-  /**
-   * Register legacy File_* IPC handlers that are still consumed through
-   * `window.api.file.*`. Files-page batch operations have moved to IpcApi
-   * (`src/main/ipc/handlers/file.ts`) and must not be re-registered here.
-   *
-   * Every handler Zod-parses its `params` before delegating, matching the
-   * DataApi handler discipline (`b8709c964` / `2437c1104`).
-   */
-  private registerIpcHandlers(): void {
-    // Handlers are async so a synchronous `Schema.parse` throw becomes a
-    // Promise rejection at the IPC boundary (matching Electron's contract
-    // for `ipcMain.handle` listeners).
-    // Phase 2 channels.
-    //
-    // Zod outputs structural strings while the TS-side param types use template
-    // literal brands (`AbsoluteFilePath`) that Zod cannot reproduce without a
-    // `.transform()` per field. The cast at this single boundary keeps the
-    // brand-as-doc convention intact while runtime validation remains the gate.
-    this.ipcHandle(IpcChannel.File_CreateInternalEntry, async (_e, params: unknown) =>
-      this.createInternalEntry(createInternalEntryInputSchema.parse(params))
-    )
-    this.ipcHandle(IpcChannel.File_EnsureExternalEntry, async (_e, params: unknown) =>
-      this.ensureExternalEntry(EnsureExternalEntryIpcSchema.parse(params))
-    )
-    this.ipcHandle(IpcChannel.File_GetPhysicalPath, async (_e, params: unknown) =>
-      this.getPhysicalPath(GetPhysicalPathIpcSchema.parse(params).id)
-    )
-    this.ipcHandle(IpcChannel.File_RunSweep, async () => this.runSweep())
-  }
-
   inspectOrphanFiles(options?: FileSweepOptions): Promise<FileSweepReport> {
     return inspectFileSweep({ fileEntryService: this.deps.fileEntryService, intakeProtection: this.intakes }, options)
   }
@@ -968,7 +936,7 @@ export class FileManager extends BaseService implements IFileManager {
    * The DB pass only *reports*; it prunes nothing. Running the cleanup pass
    * first means the DB sweep's
    * zero-ref report doesn't re-report entries the pass just reclaimed.
-   * Caller-initiated via the `File_RunSweep` IPC channel, which has no renderer
+   * Caller-initiated via the `file.run_sweep` IpcApi route, which has no renderer
    * caller today; the FS half also runs unattended on the weekly floor in
    * `fileSweepTick`, which is what actually reclaims orphan blobs in production.
    * This method stays the on-demand "report everything" entry point. The cleanup

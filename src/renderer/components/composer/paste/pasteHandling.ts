@@ -3,7 +3,7 @@ import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import { COMPOSER_FILE_KIND, type PastedTextFileMetadata } from '@renderer/types/file'
 import { getFileExtension, isSupportedExtension, isSupportedFile } from '@renderer/utils/file'
-import { type ComposerAttachment, toComposerAttachment } from '@renderer/utils/message/composerAttachment'
+import { type ComposerAttachment, toComposerAttachment } from '@renderer/utils/message'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 import { createFilePathHandle } from '@shared/utils/file'
 
@@ -38,7 +38,7 @@ async function readPathBackedClipboardEntry(
   if (!metadata) return null
   if (metadata.kind === 'directory') return { kind: 'directory', path: filePath }
   if (!(await isSupportedFile(filePath, extensionSet))) return null
-  const selectedFile = await window.api.file.get(filePath)
+  const selectedFile = await ipcApi.request('file.get', { filePath })
   return selectedFile ? { kind: 'file', attachment: toComposerAttachment(selectedFile) } : null
 }
 
@@ -84,9 +84,9 @@ export const handlePaste = async (
         // 长文本直接转文件，阻止默认粘贴
         event.preventDefault()
 
-        const tempFilePath = await window.api.file.createTempFile('pasted_text.txt')
-        await window.api.file.write(tempFilePath, clipboardText)
-        const selectedFile = await window.api.file.get(tempFilePath)
+        const tempFilePath = await ipcApi.request('file.create_temp_file', { fileName: 'pasted_text.txt' })
+        await ipcApi.request('file.write', { filePath: tempFilePath, data: clipboardText })
+        const selectedFile = await ipcApi.request('file.get', { filePath: tempFilePath })
         if (selectedFile) {
           const pastedTextFile: PastedTextFileMetadata = {
             ...selectedFile,
@@ -152,11 +152,11 @@ export const handlePaste = async (
           try {
             if (!filePath) {
               if (isSupportedExtension(getFileExtension(file.name), supportExts)) {
-                const tempFilePath = await window.api.file.createTempFile(file.name)
+                const tempFilePath = await ipcApi.request('file.create_temp_file', { fileName: file.name })
                 const arrayBuffer = await file.arrayBuffer()
                 const uint8Array = new Uint8Array(arrayBuffer)
-                await window.api.file.write(tempFilePath, uint8Array)
-                const selectedFile = await window.api.file.get(tempFilePath)
+                await ipcApi.request('file.write', { filePath: tempFilePath, data: uint8Array })
+                const selectedFile = await ipcApi.request('file.get', { filePath: tempFilePath })
                 if (selectedFile) {
                   setFiles((prevFiles) => [
                     ...prevFiles,

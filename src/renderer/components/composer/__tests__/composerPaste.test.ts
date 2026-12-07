@@ -5,7 +5,7 @@ import {
   createComposerClipboardFragment,
   createComposerRichClipboardContentFromParts,
   readComposerClipboardFragment
-} from '@renderer/utils/message/composerClipboard'
+} from '@renderer/utils/message'
 
 import { createComposerUserMessageParts } from '../composerDraft'
 import {

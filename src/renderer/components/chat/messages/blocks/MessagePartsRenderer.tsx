@@ -35,15 +35,18 @@ import type { InputFilePreview } from '@renderer/types/inputFilePreview'
 import type { Citation, ProjectionRowReader, ProjectionPartReader } from '@renderer/types/message'
 import { fileHandleFromPart } from '@renderer/utils/file/fileHandle'
 import {
+  collect,
+  filterProjectionRow,
+  getDisplayComposerTokens,
   isCitationSourcePart,
   type MessageCitations,
-  resolveCitationMarkerParts,
+  type Range,
+  readComposerFileTokenIdSuffix,
   type ResolvedCitationMarkers,
-  resolveMessageCitations
-} from '@renderer/utils/message/citations'
-import { readComposerFileTokenIdSuffix } from '@renderer/utils/message/composerFileTokenSource'
-import { getDisplayComposerTokens } from '@renderer/utils/message/composerTokens'
-import { collect, single, filterProjectionRow, type Range } from '@renderer/utils/message/projectionRange'
+  resolveCitationMarkerParts,
+  resolveMessageCitations,
+  single
+} from '@renderer/utils/message'
 import {
   type CitationReferenceView,
   convertReferencesToCitationReferences,

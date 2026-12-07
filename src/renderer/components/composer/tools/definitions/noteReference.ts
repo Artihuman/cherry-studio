@@ -1,6 +1,5 @@
 import type { NotesTreeNode } from '@renderer/types/note'
-import type { ComposerAttachment } from '@renderer/utils/message/composerAttachment'
-import { createComposerFileTokenSourceId } from '@renderer/utils/message/composerFileTokenSource'
+import { type ComposerAttachment, createComposerFileTokenSourceId } from '@renderer/utils/message'
 import { AbsoluteFilePathSchema, FILE_TYPE } from '@shared/types/file'
 import type { DirectoryTreeOptions } from '@shared/utils/file'
 

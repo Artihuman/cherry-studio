@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import type { ComposerAttachment } from '@renderer/utils/message/composerAttachment'
+import type { ComposerAttachment } from '@renderer/utils/message'
 
 import type { ComposerSerializedToken } from '../../../tokens'
 import attachmentTool from '../attachmentTool'

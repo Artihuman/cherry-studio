@@ -89,14 +89,18 @@ beforeAll(() => {
 beforeEach(() => {
   vi.clearAllMocks()
   ipcApiRequest.mockReset()
-  ipcApiRequest.mockResolvedValue(fileMetadata)
+  ipcApiRequest.mockImplementation(async (route: string) => {
+    if (route === 'file.select') {
+      return [{ name: 'broken.zip', path: '/tmp/broken.zip' }]
+    }
+    return fileMetadata
+  })
   Object.assign(window, {
     api: {
       ...window.api,
       file: {
         ...window.api?.file,
-        getPathForFile: vi.fn((file: File) => `/tmp/${file.name}`),
-        select: vi.fn(async () => [{ name: 'broken.zip', path: '/tmp/broken.zip' }])
+        getPathForFile: vi.fn((file: File) => `/tmp/${file.name}`)
       }
     }
   })
@@ -166,7 +170,7 @@ describe('ImportSkillDialog', () => {
   it('展示主进程返回的本地化目录原因', async () => {
     const user = userEvent.setup()
     const originalError = '未在所选文件夹中找到 SKILL.md。请选择直接包含 SKILL.md 的文件夹。'
-    vi.mocked(window.api.file.select).mockResolvedValue([{ name: 'broken-skill', path: '/tmp/broken-skill' }] as any)
+    ipcApiRequest.mockResolvedValueOnce([{ name: 'broken-skill', path: '/tmp/broken-skill' }])
     installFromDirectory.mockRejectedValue(new Error(originalError))
 
     render(<ImportSkillDialog open onOpenChange={vi.fn()} />)
@@ -204,10 +208,10 @@ describe('ImportSkillDialog', () => {
     const user = userEvent.setup()
     const onOpenChange = vi.fn()
     let resolveSecondInstall: (skill: { id: string; name: string }) => void = () => {}
-    vi.mocked(window.api.file.select).mockResolvedValue([
+    ipcApiRequest.mockResolvedValueOnce([
       { name: 'one.zip', path: '/tmp/one.zip' },
       { name: 'two.zip', path: '/tmp/two.zip' }
-    ] as any)
+    ])
     installFromZip
       .mockResolvedValueOnce({ id: 'skill-one', name: 'Skill One' })
       .mockReturnValueOnce(new Promise((resolve) => (resolveSecondInstall = resolve)))
@@ -222,9 +226,9 @@ describe('ImportSkillDialog', () => {
     resolveSecondInstall({ id: 'skill-two', name: 'Skill Two' })
 
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false))
-    expect(window.api.file.select).toHaveBeenCalledWith(
-      expect.objectContaining({ properties: ['openFile', 'multiSelections'] })
-    )
+    expect(ipcApiRequest).toHaveBeenCalledWith('file.select', {
+      options: expect.objectContaining({ properties: ['openFile', 'multiSelections'] })
+    })
     expect(installFromZip).toHaveBeenNthCalledWith(1, '/tmp/one.zip')
     expect(installFromZip).toHaveBeenNthCalledWith(2, '/tmp/two.zip')
     expect(toast.success).toHaveBeenCalledWith('settings.skills.batchInstallComplete:2')
@@ -233,10 +237,10 @@ describe('ImportSkillDialog', () => {
 
   it('installs every selected directory through the directory route', async () => {
     const user = userEvent.setup()
-    vi.mocked(window.api.file.select).mockResolvedValue([
+    ipcApiRequest.mockResolvedValueOnce([
       { name: 'skill-one', path: '/tmp/skill-one' },
       { name: 'skill-two', path: '/tmp/skill-two' }
-    ] as any)
+    ])
     installFromDirectory
       .mockResolvedValueOnce({ id: 'skill-one', name: 'Skill One' })
       .mockResolvedValueOnce({ id: 'skill-two', name: 'Skill Two' })
@@ -246,9 +250,9 @@ describe('ImportSkillDialog', () => {
     await user.click(screen.getByRole('button', { name: 'settings.skills.installFromDirectory' }))
 
     await waitFor(() => expect(installFromDirectory).toHaveBeenCalledTimes(2))
-    expect(window.api.file.select).toHaveBeenCalledWith(
-      expect.objectContaining({ properties: ['openDirectory', 'multiSelections'] })
-    )
+    expect(ipcApiRequest).toHaveBeenCalledWith('file.select', {
+      options: expect.objectContaining({ properties: ['openDirectory', 'multiSelections'] })
+    })
     expect(installFromDirectory).toHaveBeenNthCalledWith(1, '/tmp/skill-one')
     expect(installFromDirectory).toHaveBeenNthCalledWith(2, '/tmp/skill-two')
     expect(toast.success).toHaveBeenCalledWith('settings.skills.batchInstallComplete:2')

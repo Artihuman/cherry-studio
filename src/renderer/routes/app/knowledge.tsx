@@ -1,8 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useCallback } from 'react'
 
-import KnowledgePage from '@renderer/pages/knowledge/KnowledgePage'
-import { parseKnowledgeRouteSearch } from '@renderer/pages/knowledge/routeSearch'
+import { KnowledgePage, parseKnowledgeRouteSearch } from '@renderer/features/knowledge'
 
 export const Route = createFileRoute('/app/knowledge')({
   validateSearch: (search) => parseKnowledgeRouteSearch(search),

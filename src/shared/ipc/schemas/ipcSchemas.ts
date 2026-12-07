@@ -1,19 +1,25 @@
 import type { RouteDef } from '../define'
+import { aesRequestSchemas } from './aes'
 import { agentRequestSchemas } from './agent'
 import { type AiEventSchemas, aiRequestSchemas } from './ai'
+import { type AndroidEventSchemas, androidRequestSchemas } from './android'
+import { androidStorageRequestSchemas } from './androidStorage'
 import { type ApiGatewayEventSchemas, apiGatewayRequestSchemas } from './apiGateway'
 import { type AppEventSchemas, appRequestSchemas } from './app'
 import { assistantRequestSchemas } from './assistant'
 import { type BackupEventSchemas, backupRequestSchemas } from './backup'
 import { type BinaryEventSchemas, binaryRequestSchemas } from './binary'
 import { type BrowserEventSchemas, browserRequestSchemas } from './browser'
+import { canvasRequestSchemas, type CanvasEventSchemas } from './canvas'
 import { type ChannelEventSchemas, channelRequestSchemas } from './channel'
 import { type CherryCloudEventSchemas, cherryCloudRequestSchemas } from './cherryCloud'
 import { cherryinRequestSchemas } from './cherryin'
 import { citationRequestSchemas } from './citation'
 import { codeCliRequestSchemas } from './codeCli'
+import { commandRequestSchemas } from './command'
 import { type ComputerUseEventSchemas, computerUseRequestSchemas } from './computerUse'
 import { conversationImportRequestSchemas } from './conversationImport'
+import { copilotRequestSchemas } from './copilot'
 import { deepSeekHarnessRequestSchemas } from './deepSeekHarness'
 import { diagnosticsRequestSchemas } from './diagnostics'
 import { doctorRequestSchemas } from './doctor'
@@ -30,6 +36,7 @@ import { type McpEventSchemas, mcpRequestSchemas } from './mcp'
 import { type MiniAppEventSchemas, miniAppRequestSchemas } from './miniApp'
 import { type NavigationEventSchemas, navigationRequestSchemas } from './navigation'
 import { type NotificationEventSchemas, notificationRequestSchemas } from './notification'
+import { nutstoreRequestSchemas } from './nutstore'
 import { oauthRequestSchemas } from './oauth'
 import { openclawRequestSchemas } from './openclaw'
 import { ovmsRequestSchemas } from './ovms'
@@ -43,10 +50,12 @@ import { sandboxRequestSchemas } from './sandbox'
 import { type ScreenshotEventSchemas, screenshotRequestSchemas } from './screenshot'
 import { screenshotChatRequestSchemas, type ScreenshotChatEventSchemas } from './screenshotChat'
 import { type SelectionEventSchemas, selectionRequestSchemas } from './selection'
+import { type ShortcutEventSchemas } from './shortcut'
 import { skillRequestSchemas } from './skill'
 import { type SystemEventSchemas, systemRequestSchemas } from './system'
 import { type TabEventSchemas, tabRequestSchemas } from './tab'
 import { toolResultRequestSchemas } from './toolResult'
+import { traceRequestSchemas } from './trace'
 import { type TranslateEventSchemas, translateRequestSchemas } from './translate'
 import { trashRequestSchemas } from './trash'
 import { type VoiceEventSchemas, voiceRequestSchemas } from './voice'
@@ -62,7 +71,10 @@ import { type WindowEventSchemas, windowRequestSchemas } from './window'
  * never enter the renderer bundle (see ipc-overview.md, "zod across processes").
  */
 export const ipcRequestSchemas = {
+  ...aesRequestSchemas,
   ...aiRequestSchemas,
+  ...androidRequestSchemas,
+  ...androidStorageRequestSchemas,
   ...agentRequestSchemas,
   ...voiceRequestSchemas,
   ...apiGatewayRequestSchemas,
@@ -70,12 +82,15 @@ export const ipcRequestSchemas = {
   ...backupRequestSchemas,
   ...binaryRequestSchemas,
   ...browserRequestSchemas,
+  ...canvasRequestSchemas,
   ...channelRequestSchemas,
   ...cherryinRequestSchemas,
   ...cherryCloudRequestSchemas,
   ...citationRequestSchemas,
   ...codeCliRequestSchemas,
+  ...commandRequestSchemas,
   ...conversationImportRequestSchemas,
+  ...copilotRequestSchemas,
   ...computerUseRequestSchemas,
   ...deepSeekHarnessRequestSchemas,
   ...diagnosticsRequestSchemas,
@@ -93,6 +108,7 @@ export const ipcRequestSchemas = {
   ...miniAppRequestSchemas,
   ...navigationRequestSchemas,
   ...notificationRequestSchemas,
+  ...nutstoreRequestSchemas,
   ...oauthRequestSchemas,
   ...openclawRequestSchemas,
   ...ovmsRequestSchemas,
@@ -112,6 +128,7 @@ export const ipcRequestSchemas = {
   ...tabRequestSchemas,
   ...translateRequestSchemas,
   ...toolResultRequestSchemas,
+  ...traceRequestSchemas,
   ...trashRequestSchemas,
   ...webSearchRequestSchemas,
   ...webviewRequestSchemas,
@@ -128,11 +145,13 @@ export type IpcRoute = keyof IpcRequestSchemas
  * its own `*EventSchemas` type here.
  */
 export type IpcEventSchemas = AiEventSchemas &
+  AndroidEventSchemas &
   ApiGatewayEventSchemas &
   AppEventSchemas &
   BackupEventSchemas &
   BinaryEventSchemas &
   BrowserEventSchemas &
+  CanvasEventSchemas &
   ChannelEventSchemas &
   CherryCloudEventSchemas &
   ComputerUseEventSchemas &
@@ -146,6 +165,7 @@ export type IpcEventSchemas = AiEventSchemas &
   ScreenshotEventSchemas &
   ScreenshotChatEventSchemas &
   SelectionEventSchemas &
+  ShortcutEventSchemas &
   SystemEventSchemas &
   TabEventSchemas &
   TranslateEventSchemas &

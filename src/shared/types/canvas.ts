@@ -231,6 +231,22 @@ export function parseCanvasDocument(source: string): CanvasDocumentParseResult {
   return { ok: true, document: parsed.data }
 }
 
+/**
+ * Human-readable summary of a failed {@link parseCanvasDocument}.
+ *
+ * `parseCanvasDocument` already folds the Zod issues into a `'; '`-joined
+ * sentence, so this never re-serializes `error.message` — that would hand the
+ * caller the raw Zod issues JSON. Shared by the main-process write guard and
+ * the renderer so the user and the model read the same sentence.
+ */
+export function describeCanvasParseFailure(result: CanvasDocumentParseResult): string {
+  if (result.ok) return 'Canvas document is valid.'
+  const detail = result.error.message
+  return result.reason === 'invalid-json'
+    ? `This canvas file is not valid JSON: ${detail}`
+    : `This canvas document is invalid: ${detail}`
+}
+
 export function serializeCanvasDocument(document: CanvasDocument): string {
   return `${JSON.stringify(document, null, 2)}\n`
 }

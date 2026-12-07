@@ -33,16 +33,26 @@ const ipcListeners = new Map<string, (event: IpcMainEvent, ...args: any[]) => vo
 const ipcHandlers = new Map<string, (event: IpcMainEvent, ...args: any[]) => unknown>()
 const intervalCallbacks: Array<() => void> = []
 
+// Registration goes straight to `ipcMain`, so capture the channels there — the
+// service no longer funnels them through a BaseService helper.
+async function captureIpcRegistrations() {
+  const { ipcMain } = (await import('electron')) as any
+  ipcMain.on.mockImplementation((channel: string, listener: (event: IpcMainEvent, ...args: any[]) => void) => {
+    ipcListeners.set(channel, listener)
+  })
+  ipcMain.handle.mockImplementation((channel: string, handler: (event: IpcMainEvent, ...args: any[]) => unknown) => {
+    ipcHandlers.set(channel, handler)
+  })
+  ipcMain.removeHandler.mockImplementation((channel: string) => {
+    ipcHandlers.delete(channel)
+  })
+  ipcMain.removeListener.mockImplementation((channel: string, listener: unknown) => {
+    if (ipcListeners.get(channel) === listener) ipcListeners.delete(channel)
+  })
+}
+
 vi.mock('@main/core/lifecycle', () => ({
   BaseService: class {
-    protected ipcOn(channel: string, listener: (event: IpcMainEvent, ...args: any[]) => void) {
-      ipcListeners.set(channel, listener)
-      return { dispose: () => ipcListeners.delete(channel) }
-    }
-    protected ipcHandle(channel: string, handler: (event: IpcMainEvent, ...args: any[]) => unknown) {
-      ipcHandlers.set(channel, handler)
-      return { dispose: () => ipcHandlers.delete(channel) }
-    }
     protected registerDisposable(d: unknown) {
       return d
     }
@@ -86,6 +96,7 @@ describe('CacheService shared-tier TTL sync', () => {
     ipcListeners.clear()
     ipcHandlers.clear()
     intervalCallbacks.length = 0
+    await captureIpcRegistrations()
 
     now = BASE
     vi.spyOn(Date, 'now').mockImplementation(() => now)

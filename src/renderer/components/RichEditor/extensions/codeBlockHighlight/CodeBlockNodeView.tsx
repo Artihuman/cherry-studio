@@ -14,6 +14,7 @@ import { CodeToolButton, useCopyTool, useDownloadTool, useViewSourceTool } from 
 import type { BasicPreviewHandles } from '@renderer/components/Preview/types'
 import { usePreviewImageReady } from '@renderer/components/Preview/usePreviewImageReady'
 import { useCodeStyle } from '@renderer/hooks/useCodeStyle'
+import { ipcApi } from '@renderer/ipc'
 import { getExtensionByLanguage } from '@renderer/utils/codeLanguage'
 
 const languageOptions = [
@@ -69,7 +70,10 @@ const CodeBlockNodeView: FC<ReactNodeViewProps> = (props) => {
   }, [node])
 
   const handleDownloadSource = useCallback(() => {
-    void window.api.file.save(`${dayjs().format('YYYYMMDDHHmm')}${getExtensionByLanguage(language)}`, node.textContent)
+    void ipcApi.request('file.save', {
+      path: `${dayjs().format('YYYYMMDDHHmm')}${getExtensionByLanguage(language)}`,
+      content: node.textContent
+    })
   }, [language, node])
 
   const handleViewModeChange = useCallback((mode: ViewMode) => setShowPreview(mode === 'special'), [])

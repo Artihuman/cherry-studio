@@ -109,3 +109,8 @@ YOUR_MEMORY_FILE_PATH
 .omo/
 
 /native/external-app/build/
+
+# Local agent workspaces (per-machine notes and scratch state)
+.workbuddy/
+.workbuddy-ai/
+.android-env/

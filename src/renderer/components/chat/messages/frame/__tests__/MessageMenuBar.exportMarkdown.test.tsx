@@ -8,6 +8,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 
 import { preferenceService } from '@data/PreferenceService'
 import en from '@renderer/i18n/locales/en-us.json'
+import { ipcApi } from '@renderer/ipc'
 import { messageProjectionService } from '@renderer/services/aiTransport'
 import type { Topic } from '@renderer/types/topic'
 import type { CherryMessagePart } from '@shared/data/types/message'
@@ -179,11 +180,21 @@ async function selectExportMenuOption(optionLabel: string) {
 }
 
 describe('MessageMenuBar Markdown export', () => {
-  const saveFile = vi.fn<typeof window.api.file.save>(async (fileName) => `/tmp/${fileName}`)
+  const saveFile = vi.fn(async (fileName: string, content: string | Uint8Array) => {
+    void content
+    return `/tmp/${fileName}`
+  })
 
   beforeEach(async () => {
     saveFile.mockClear()
-    window.api.file.save = saveFile
+    const originalRequest = ipcApi.request.bind(ipcApi)
+    vi.spyOn(ipcApi, 'request').mockImplementation(async (route: string, input?: unknown) => {
+      if (route === 'file.save') {
+        const { path, content } = input as { path: string; content: string | Uint8Array }
+        return saveFile(path, content) as never
+      }
+      return (originalRequest as (r: string, i?: unknown) => Promise<unknown>)(route, input)
+    })
     await preferenceService.set('menu.presentation_mode', 'cherry')
     await preferenceService.set('data.export.markdown.path', '')
     await preferenceService.set('data.export.markdown.use_topic_naming_for_message_title', false)

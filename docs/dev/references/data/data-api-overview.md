@@ -21,7 +21,7 @@ DataApiService handles data that:
 
 ## What DataApi is NOT For
 
-DataApi must not be used as a general-purpose RPC layer. It is the **data** business-logic layer (persisting and querying records), not the application's business-logic layer. The following categories of operations belong in traditional IPC handlers (`src/main/ipc.ts`) or lifecycle services:
+DataApi must not be used as a general-purpose RPC layer. It is the **data** business-logic layer (persisting and querying records), not the application's business-logic layer. The following categories of operations belong in IpcApi handlers (`src/main/ipc/handlers/`) or lifecycle services:
 
 - **System control**: Window management, process control, app configuration changes
 - **External service integration**: OAuth flows, WebDAV/S3 operations, backup/restore workflows

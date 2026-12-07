@@ -11,11 +11,18 @@ import { OPEN_MAIN_ROUTE_EVENT, type OpenMainRouteEvent } from '@renderer/servic
 import { addNote } from '@renderer/services/NotesService'
 import { toast } from '@renderer/services/toast'
 import type { MessageExportView } from '@renderer/types/messageExport'
-import type { Message, MessageBlock } from '@renderer/types/newMessage'
-import { AssistantMessageStatus, MessageBlockStatus, MessageBlockType } from '@renderer/types/newMessage'
+import {
+  AssistantMessageStatus,
+  type Message,
+  type MessageBlock,
+  MessageBlockStatus,
+  MessageBlockType
+} from '@renderer/types/newMessage'
+import { type Topic, TopicType } from '@renderer/types/topic'
 import { IMAGE_CAPTURE_ATTRIBUTE } from '@renderer/utils/image'
-import type * as MessageFind from '@renderer/utils/message/find'
-import { getTopicMessages } from '@renderer/utils/message/getTopicMessages'
+import { markdownToPlainText } from '@renderer/utils/markdown'
+import type * as MessageUtils from '@renderer/utils/message'
+import { getTopicMessages, withPriorCitationParts } from '@renderer/utils/message'
 
 // --- Mocks Setup ---
 
@@ -59,13 +66,12 @@ vi.mock('notion-helper', () => {
 
 // Mock window.api
 beforeEach(() => {
+  imageCaptureMocks.request.mockReset()
   Object.defineProperty(window, 'api', {
     value: {
       file: {
         read: vi.fn().mockResolvedValue('[]'),
-        writeWithId: vi.fn(),
-        save: vi.fn(),
-        write: vi.fn()
+        writeWithId: vi.fn()
       }
     },
     configurable: true
@@ -90,11 +96,10 @@ vi.mock('i18next', () => ({
   }
 }))
 
-// Mock the find utility functions - crucial for the test
-vi.mock('@renderer/utils/message/find', async (importOriginal) => ({
-  // `[cite:id]` resolution is the behaviour under test in the tool-part cases below,
-  // so keep the real implementation rather than restating it as a mock.
-  getToolCitationExport: (await importOriginal<typeof MessageFind>()).getToolCitationExport,
+// Mock the message utility functions - crucial for the test
+vi.mock('@renderer/utils/message', async (importOriginal) => ({
+  ...(await importOriginal<typeof MessageUtils>()),
+  getTopicMessages: vi.fn(),
   // Provide type safety for mocked message
   getMainTextContent: vi.fn((message: Message & { _fullBlocks?: MessageBlock[]; parts?: any[] }) => {
     if (message.parts?.length) {
@@ -146,11 +151,6 @@ vi.mock('@renderer/utils/message/find', async (importOriginal) => ({
   })
 }))
 
-// Mock getTopicMessages for dynamic import
-vi.mock('@renderer/utils/message/getTopicMessages', () => ({
-  getTopicMessages: vi.fn()
-}))
-
 vi.mock('@renderer/services/NotesService', () => ({
   addNote: vi.fn()
 }))
@@ -166,9 +166,6 @@ vi.mock('@renderer/utils/markdown', async (importOriginal) => {
 })
 
 // Import the functions to test AFTER setting up mocks
-import { type Topic, TopicType } from '@renderer/types/topic'
-import { markdownToPlainText } from '@renderer/utils/markdown'
-import { withPriorCitationParts } from '@renderer/utils/message/exportView'
 
 import {
   exportMarkdownContentAsFile,
@@ -195,7 +192,7 @@ describe('Markdown export filenames', () => {
 
     await exportMarkdownContentAsFile(`${prefix}🎉 notes`, '# Notes')
 
-    expect(window.api.file.save).toHaveBeenCalledWith(`${prefix}.md`, '# Notes')
+    expect(imageCaptureMocks.request).toHaveBeenCalledWith('file.save', { path: `${prefix}.md`, content: '# Notes' })
   })
 
   it('keeps the timestamp and extension inside the filename budget in a preset directory', async () => {
@@ -206,10 +203,10 @@ describe('Markdown export filenames', () => {
 
       await exportMarkdownContentAsFile('b'.repeat(300), '# Notes')
 
-      expect(window.api.file.write).toHaveBeenCalledWith(
-        `/exports/${'b'.repeat(232)} 2026-12-04-13-14-15.md`,
-        '# Notes'
-      )
+      expect(imageCaptureMocks.request).toHaveBeenCalledWith('file.write', {
+        filePath: `/exports/${'b'.repeat(232)} 2026-12-04-13-14-15.md`,
+        data: '# Notes'
+      })
     } finally {
       vi.useRealTimers()
     }
@@ -1716,14 +1713,10 @@ describe('ExportService image capture serialization', () => {
     notesPage.appendChild(originalNote.editor)
     document.body.appendChild(notesPage)
 
-    const readExternal = vi.fn().mockResolvedValue('')
-    const saveImage = vi.fn().mockResolvedValue(true)
-    Object.defineProperty(window, 'api', {
-      value: {
-        ...window.api,
-        file: { ...window.api.file, readExternal, saveImage }
-      },
-      configurable: true
+    imageCaptureMocks.request.mockImplementation(async (route: string) => {
+      if (route === 'file.read_external') return ''
+      if (route === 'file.save_image') return true
+      return undefined
     })
 
     const firstCanvasStarted = deferred<void>()
@@ -1765,7 +1758,10 @@ describe('ExportService image capture serialization', () => {
       // rasterized the replacement surface, not the detached original
       expect(capturedNoteSurface).toBe(replacementNote.scrollable)
       expect(capturedNoteSurface).not.toBe(originalNote.scrollable)
-      expect(saveImage).toHaveBeenCalledWith('Note', 'data:image/png;base64,note')
+      expect(imageCaptureMocks.request).toHaveBeenCalledWith('file.save_image', {
+        name: 'Note',
+        data: 'data:image/png;base64,note'
+      })
     } finally {
       releaseFirstCanvas.resolve()
       blocker.remove()
@@ -1783,14 +1779,10 @@ describe('ExportService image capture serialization', () => {
     notesPage.appendChild(requestedNote.editor)
     document.body.appendChild(notesPage)
 
-    const readExternal = vi.fn().mockResolvedValue('')
-    const saveImage = vi.fn().mockResolvedValue(true)
-    Object.defineProperty(window, 'api', {
-      value: {
-        ...window.api,
-        file: { ...window.api.file, readExternal, saveImage }
-      },
-      configurable: true
+    imageCaptureMocks.request.mockImplementation(async (route: string) => {
+      if (route === 'file.read_external') return ''
+      if (route === 'file.save_image') return true
+      return undefined
     })
 
     const firstCanvasStarted = deferred<void>()
@@ -1825,7 +1817,7 @@ describe('ExportService image capture serialization', () => {
       // Only the blocker capture rasterized; the queued note capture found
       // its note gone and skipped rasterization and saving entirely
       expect(canvasCalls).toBe(2)
-      expect(saveImage).not.toHaveBeenCalled()
+      expect(imageCaptureMocks.request).not.toHaveBeenCalledWith('file.save_image', expect.anything())
     } finally {
       releaseFirstCanvas.resolve()
       blocker.remove()

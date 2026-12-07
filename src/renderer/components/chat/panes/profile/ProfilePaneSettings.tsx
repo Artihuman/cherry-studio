@@ -64,6 +64,7 @@ export function AssistantProfileSettings({ assistant }: { assistant: Assistant }
 
   const modelLabel = t('common.model')
   const browserLabel = t('settings.browser.title')
+  const androidLabel = t('settings.androidEmulator.title')
 
   return (
     <ProfileSettingsSection onOpenAll={() => openResourceEditDialog({ kind: 'assistant', id: assistant.id })}>
@@ -85,6 +86,14 @@ export function AssistantProfileSettings({ assistant }: { assistant: Assistant }
           aria-label={browserLabel}
           checked={baseline.enableBrowser}
           onCheckedChange={(enableBrowser) => saveSettings({ enableBrowser })}
+        />
+      </ProfileSettingsRow>
+      <ProfileSettingsRow label={androidLabel}>
+        <Switch
+          size="sm"
+          aria-label={androidLabel}
+          checked={baseline.enableAndroid}
+          onCheckedChange={(enableAndroid) => saveSettings({ enableAndroid })}
         />
       </ProfileSettingsRow>
       <ReplyLanguageRow

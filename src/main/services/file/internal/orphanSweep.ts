@@ -111,7 +111,7 @@ type DbSweepOutcome =
 export type DbSweepReport = DbSweepStats & DbSweepOutcome
 
 // `OrphanReport` (the wire shape returned by `FileManager.runSweep`) is
-// defined in shared so the FileIpcApi interface can reference it;
+// defined in shared so the report stays available across the IpcApi boundary;
 // re-exported here for main-side callers.
 export type { OrphanReport } from '@shared/types/file'
 

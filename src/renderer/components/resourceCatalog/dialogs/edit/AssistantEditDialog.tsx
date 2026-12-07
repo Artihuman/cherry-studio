@@ -96,6 +96,7 @@ type AssistantEditFormValues = {
   maxToolCalls: number
   enableMaxToolCalls: boolean
   enableBrowser: boolean
+  enableAndroid: boolean
   mcpMode: AssistantFormState['mcpMode']
   languageMode: AssistantFormState['languageMode']
   languageCustom: string
@@ -134,6 +135,7 @@ function defaultValuesForAssistant(resource: AssistantEditDialogResource): Assis
     maxToolCalls: form.maxToolCalls,
     enableMaxToolCalls: form.enableMaxToolCalls,
     enableBrowser: form.enableBrowser,
+    enableAndroid: form.enableAndroid,
     mcpMode: form.mcpMode,
     languageMode: form.languageMode,
     languageCustom: form.languageCustom,
@@ -175,6 +177,7 @@ function buildAssistantFormState(baseline: AssistantFormState, values: Assistant
     maxToolCalls: values.maxToolCalls,
     enableMaxToolCalls: values.enableMaxToolCalls,
     enableBrowser: values.enableBrowser,
+    enableAndroid: values.enableAndroid,
     mcpMode: values.mcpMode,
     languageMode: values.languageMode,
     languageCustom: values.languageCustom,
@@ -657,6 +660,14 @@ function AssistantSettingsCards({
             aria-label={labels.browser}
             checked={values.enableBrowser}
             onCheckedChange={(checked) => set('enableBrowser', checked)}
+          />
+        </SettingsRow>
+        <SettingsRow label={t('settings.androidEmulator.title')} hint={t('settings.androidEmulator.controlHelp')}>
+          <Switch
+            size="sm"
+            aria-label={t('settings.androidEmulator.title')}
+            checked={values.enableAndroid}
+            onCheckedChange={(checked) => set('enableAndroid', checked)}
           />
         </SettingsRow>
       </SettingsSection>

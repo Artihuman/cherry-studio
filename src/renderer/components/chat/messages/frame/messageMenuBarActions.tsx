@@ -36,9 +36,13 @@ import type { MessageExportView } from '@renderer/types/messageExport'
 import { formatErrorMessageWithPrefix } from '@renderer/utils/error'
 import { removeSpecialCharactersForFileName } from '@renderer/utils/file'
 import { removeTrailingDoubleSpaces } from '@renderer/utils/markdownLight'
-import { createComposerRichClipboardContentFromParts } from '@renderer/utils/message/composerClipboard'
-import { getComposerTextFromParts } from '@renderer/utils/message/composerTokens'
-import { getTranslationFromParts, hasTextParts, hasTranslationParts } from '@renderer/utils/message/partsHelpers'
+import {
+  createComposerRichClipboardContentFromParts,
+  getComposerTextFromParts,
+  getTranslationFromParts,
+  hasTextParts,
+  hasTranslationParts
+} from '@renderer/utils/message'
 import type { CherryMessagePart } from '@shared/data/types/message'
 import type { TranslateLanguage } from '@shared/data/types/translate'
 

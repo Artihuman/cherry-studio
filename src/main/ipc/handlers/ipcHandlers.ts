@@ -4,6 +4,8 @@ import type { IpcHandlersFor } from '@shared/ipc/types'
 import { aesHandlers } from './aes'
 import { agentHandlers } from './agent'
 import { aiHandlers } from './ai'
+import { androidHandlers } from './android'
+import { androidStorageHandlers } from './androidStorage'
 import { apiGatewayHandlers } from './apiGateway'
 import { appHandlers } from './app'
 import { assistantHandlers } from './assistant'
@@ -74,6 +76,8 @@ import { windowHandlers } from './window'
 export const ipcHandlers: IpcHandlersFor<IpcRequestSchemas> = {
   ...aesHandlers,
   ...aiHandlers,
+  ...androidHandlers,
+  ...androidStorageHandlers,
   ...agentHandlers,
   ...voiceHandlers,
   ...apiGatewayHandlers,

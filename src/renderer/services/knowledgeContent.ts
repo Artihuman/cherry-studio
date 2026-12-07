@@ -10,7 +10,7 @@ import {
   type TopicContentStats,
   type TopicPreprocessResult
 } from '@renderer/utils/knowledge'
-import { getTopicMessages } from '@renderer/utils/message/getTopicMessages'
+import { getTopicMessages } from '@renderer/utils/message'
 
 /**
  * 分析话题内容，统计各类型内容数量

@@ -7,7 +7,6 @@ import { WindowType } from '@main/core/window/types'
 import { openSettingsInMainWindow } from '@main/services/mainWindowNavigation'
 import { showNativePopupMenu } from '@main/services/nativePopupMenu'
 import { handleZoomFactor } from '@main/utils/zoom'
-import { IpcChannel } from '@shared/IpcChannel'
 import type { ContextReader } from '@shared/types/command'
 import { type CommandId, evaluateContextExpr, findCommandDefinition } from '@shared/utils/command'
 
@@ -26,16 +25,16 @@ export class CommandService extends BaseService {
 
   protected async onInit() {
     this.registerBuiltInHandlers()
+  }
 
-    this.ipcHandle(IpcChannel.NativeCommandPopupMenu_Show, (event, model: unknown, anchor: unknown) =>
-      showNativePopupMenu(event, model, anchor, (command, window) => {
-        if (!this.canExecute(command)) {
-          return false
-        }
-        this.execute(command, window)
-        return true
-      })
-    )
+  showPopupMenu(window: BrowserWindow | undefined, model: unknown, anchor: unknown) {
+    return showNativePopupMenu(window, model, anchor, (command, targetWindow) => {
+      if (!this.canExecute(command)) {
+        return false
+      }
+      this.execute(command, targetWindow)
+      return true
+    })
   }
 
   protected async onStop() {

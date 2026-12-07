@@ -154,6 +154,7 @@ export const SIDEBAR_FAVORITES = [
   'agents',
   'scheduled_tasks',
   'paintings',
+  'canvas',
   'marketplace',
   'translate',
   'mini_app',
@@ -516,3 +517,10 @@ export type AdvertisedRemoteEndpoint = DirectEndpoint & {
 }
 
 export type ContextUsageDisplayFormat = 'compact' | 'exact'
+
+export type AndroidRemoteEndpoint = {
+  id: string
+  label: string
+  host: string
+  port: number
+}

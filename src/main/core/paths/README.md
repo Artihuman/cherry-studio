@@ -23,10 +23,42 @@ application.getPath('invalid.key')
 | File | Role |
 |------|------|
 | `constants.ts` | Earliest path constants (`CHERRY_HOME`, `BOOT_CONFIG_PATH`, `LOGS_DIR`) and dev-profile isolation — used before the registry exists; imported directly by the pre-registry bootstrappers (`LoggerService`, `BootConfigService`) |
+| `dataRoot.ts` | Resolves the install's **data root** (portable launcher folder or `.portable` marker), derives `cherry-home` from it, and redirects Electron's `temp` / `crashDumps` / `logs` before `constants.ts` captures them |
 | `legacyProfilePaths.ts` | Resolves read-only probe paths within a recorded legacy profile, including custom directories outside the active userData root |
 | `pathRegistry.ts` | `buildPathRegistry()` + `shouldAutoEnsure` + `PathKey` / `PathMap` types. Imported directly by `Application.ts`. ESLint-enforced key format |
 
 **No barrel.** The module's public access point is `application.getPath()`, not an `index.ts` — its files are independent building blocks imported directly by their specific consumers (per [Naming §6.4](../../../../docs/dev/references/architecture/naming-conventions.md): a directory that merely aggregates independent sub-modules gets no barrel).
+
+## Data Root (portable / non-system-drive installs)
+
+A packaged launch may adopt a **data root**: one directory outside the system drive that holds everything Cherry writes. It is opted into in exactly two ways, and both produce the same layout:
+
+| Opt-in | Who sets it | Why |
+|--------|-------------|-----|
+| `PORTABLE_EXECUTABLE_DIR` | electron-builder's portable launcher | The launcher unpacks the app to a fresh `%TEMP%` folder each run, so `app.getPath('exe')` is not a stable anchor; only the launcher folder is durable |
+| `.portable` file next to the executable | A zip/dir install extracted to another drive | Such an install has no launch-time env var, yet it must not keep writing the profile and model caches to `C:` |
+
+```
+<data root>/
+├── cherry-home/   # CHERRY_HOME: OVMS models, MCP config, Toolchain, uv cache
+├── data/          # Electron userData: sqlite, Files, KnowledgeBase, Chromium state
+├── logs/          # Electron logs (setAppLogsPath)
+├── temp/          # Electron temp + TEMP for Cherry-spawned child processes
+└── crash/         # crashDumps
+```
+
+Adoption rules (`dataRoot.ts`), in order:
+
+1. `PORTABLE_EXECUTABLE_DIR`, when absolute and writable, always wins — existing portable installs keep their layout. Relative values are ignored.
+2. A `.portable` marker wins on a machine **without** `~/.cherrystudio`, or when `<marker>/cherry-home` already exists (the user moved the profile there deliberately).
+3. A `.portable` marker is **ignored** on a machine that already has `~/.cherrystudio`, because adopting it would point Cherry at an empty profile — indistinguishable from data loss. Moving the profile first opts in.
+4. Writability is probed by materialising `logs`/`temp`/`crash`, not by `accessSync` on the root alone: a locked USB stick reports a writable directory but fails on the first create. A rejected root falls back to the platform defaults rather than crashing at launch; `DATA_ROOT_REQUESTED_DIR` / `DATA_ROOT_BLOCKED_BY_LEGACY_PROFILE` record why.
+
+`DATA_ROOT` is `undefined` for unpackaged runs (dev keeps its own isolation) and for packaged installs with neither opt-in. Never assume it is defined; consumers that need it must handle absence.
+
+Because `CHERRY_HOME` now derives from the data root, `cherry-home` and `data` are siblings. Relocating one without the other leaves model caches on the old drive — any future migration UI must move both.
+
+Child processes do **not** inherit the developer's `%TEMP%`: `binaryEnv.getManagedTempEnv()` points `TEMP`/`TMP`/`TMPDIR` at `app.temp`, so `mise`, `npm`, `uv` and downloaded runtimes unpack inside the data root. `HOME`/`XDG_*` stay untouched on purpose — CLI login state is machine-bound and moving it would break authenticated tools.
 
 ## Top-Level Namespaces
 

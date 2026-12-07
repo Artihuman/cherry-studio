@@ -1,0 +1,1360 @@
+import { randomUUID } from 'node:crypto'
+
+import { Mutex } from 'async-mutex'
+
+import { application } from '@application'
+import { loggerService } from '@logger'
+import type { BuiltinMcpEndpoint } from '@main/ai/mcp/servers/factory'
+import { BaseService, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
+import type { AndroidMacroStep } from '@shared/android/gaming'
+import type { AndroidRemoteEndpoint } from '@shared/data/preference/preferenceTypes'
+import type {
+  AndroidAvdInfo,
+  AndroidAvdLaunchOptions,
+  AndroidControlState,
+  AndroidDeviceFile,
+  AndroidDeviceInfo,
+  AndroidEnvironmentStatus,
+  AndroidFrame,
+  AndroidKeyCode,
+  AndroidMediaStatus,
+  AndroidNetworkProfile,
+  AndroidPackageInfo,
+  AndroidSdkPackage,
+  AndroidSensorType,
+  AndroidSetupProgress
+} from '@shared/ipc/schemas/android'
+
+import {
+  clearAppData,
+  installApk,
+  installApkFromUrl,
+  launchApp,
+  listPackages,
+  openAppInfo,
+  pullFile,
+  pushFile,
+  runDeviceShell,
+  sendKeyEvent,
+  sendLongPress,
+  sendSwipe,
+  sendTap,
+  sendText,
+  stopApp,
+  uninstallApp
+} from './actions/androidActions'
+import {
+  buildEmulatorLaunchArgs,
+  execBinaryText,
+  isRemoteSerial,
+  parseAdbDevices,
+  parseAdbVersion,
+  parseAvdList,
+  parseScreenSize,
+  spawnDetachedEmulator,
+  validateRemoteHostPort
+} from './adb/adbClient'
+import { installManagedPlatformTools, resolveAndroidBinaries } from './adb/adbLocator'
+import {
+  listDeviceFiles,
+  pullFromSharedFolder,
+  pushToSharedFolder,
+  resetBatteryState,
+  setBatteryState,
+  setGpsLocation,
+  setHttpProxy,
+  setNetworkProfile,
+  setSensorValue,
+  syncClipboardToDevice
+} from './hardware/virtualHardware'
+import { createAndroidMcpServer } from './mcp/androidMcpServer'
+import { AndroidMediaManager } from './media/mediaManager'
+import { captureScreenFrame } from './observation/screenCapture'
+import { dumpUiHierarchy, type UiElementNode } from './observation/uiHierarchy'
+import {
+  buildSdkEnv,
+  createAndroidAvd,
+  deleteAndroidAvd,
+  getRecommendedSystemImage,
+  installManagedCmdlineTools,
+  installManagedJdk,
+  installSdkPackages as runInstallSdkPackages,
+  listInstalledSdkPackages
+} from './sdk/sdkManager'
+
+const logger = loggerService.withContext('AndroidEmulatorService')
+
+const AI_OBSERVE_MAX_WIDTH = 720
+const STREAM_MAX_WIDTH = 540
+const DEFAULT_STREAM_INTERVAL_MS = 120
+const MAX_SHELL_OUTPUT_CHARS = 32_000
+
+export interface AndroidControlOwner {
+  ownerId: string
+  label: string
+  signal?: AbortSignal
+}
+
+interface DeviceSnapshot {
+  snapshotId: string
+  elements: Map<string, UiElementNode>
+  deviceWidth: number
+  deviceHeight: number
+  imageWidth: number
+  imageHeight: number
+}
+
+interface DeviceControlRecord {
+  deviceId: string
+  ownerId: string
+  label: string
+  status: 'active' | 'stopped'
+  abort: AbortController
+}
+
+interface StreamSession {
+  deviceId: string
+  viewers: Set<string>
+  intervalMs: number
+  timer?: ReturnType<typeof setTimeout>
+  inFlight: boolean
+  stopped: boolean
+}
+
+export interface AndroidObserveResult {
+  snapshotId: string
+  deviceId: string
+  outline: string
+  truncated: boolean
+  width: number
+  height: number
+  deviceWidth: number
+  deviceHeight: number
+  mimeType: 'image/png' | 'image/jpeg'
+  screenshotBase64: string
+  hierarchyError?: string
+}
+
+export type AndroidActInput =
+  | { deviceId: string; action: 'tap'; snapshotId?: string; elementId?: string; x?: number; y?: number }
+  | {
+      deviceId: string
+      action: 'long_press'
+      snapshotId?: string
+      elementId?: string
+      x?: number
+      y?: number
+      durationMs?: number
+    }
+  | {
+      deviceId: string
+      action: 'swipe'
+      direction?: 'up' | 'down' | 'left' | 'right'
+      fromX?: number
+      fromY?: number
+      toX?: number
+      toY?: number
+      durationMs?: number
+    }
+  | { deviceId: string; action: 'type_text'; text: string; snapshotId?: string; elementId?: string }
+  | { deviceId: string; action: 'key_event'; key: AndroidKeyCode }
+
+export type AndroidAppInput =
+  | { deviceId: string; action: 'list_packages'; includeSystem?: boolean }
+  | { deviceId: string; action: 'install_apk'; apkPath: string }
+  | { deviceId: string; action: 'uninstall'; packageName: string }
+  | { deviceId: string; action: 'launch'; packageName: string }
+  | { deviceId: string; action: 'stop'; packageName: string }
+  | { deviceId: string; action: 'push_file'; localPath: string; remotePath: string }
+  | { deviceId: string; action: 'pull_file'; remotePath: string; localPath: string }
+
+@Injectable('AndroidEmulatorService')
+@ServicePhase(Phase.WhenReady)
+export class AndroidEmulatorService extends BaseService {
+  private readonly deviceMutexes = new Map<string, Mutex>()
+  private readonly snapshots = new Map<string, DeviceSnapshot>()
+  private readonly controls = new Map<string, DeviceControlRecord>()
+  private readonly streams = new Map<string, StreamSession>()
+  private installPromise: Promise<{ adbPath: string; adbVersion: string | null }> | null = null
+  private cmdlineInstallPromise: Promise<{ sdkRoot: string; sdkManagerPath: string; avdManagerPath: string }> | null =
+    null
+  private readonly mediaManager = new AndroidMediaManager()
+  private setupPromise: Promise<{ status: AndroidEnvironmentStatus; defaultAvdName: string | null }> | null = null
+  private destroyed = false
+
+  protected onInit(): void {
+    this.destroyed = false
+    this.registerDisposable(
+      application.get('PreferenceService').subscribeChange('app.android.agent_control.enabled', (enabled) => {
+        if (!enabled) this.stopAllAgentControls()
+      })
+    )
+  }
+
+  protected async onDestroy(): Promise<void> {
+    this.destroyed = true
+    this.mediaManager.dispose()
+    for (const session of this.streams.values()) {
+      session.stopped = true
+      if (session.timer) clearTimeout(session.timer)
+    }
+    this.streams.clear()
+    for (const record of this.controls.values()) {
+      record.abort.abort()
+    }
+    this.controls.clear()
+    this.snapshots.clear()
+  }
+
+  private getMutex(deviceId: string): Mutex {
+    let mutex = this.deviceMutexes.get(deviceId)
+    if (!mutex) {
+      mutex = new Mutex()
+      this.deviceMutexes.set(deviceId, mutex)
+    }
+    return mutex
+  }
+
+  private async requireAdbPath(signal?: AbortSignal): Promise<string> {
+    const resolved = await resolveAndroidBinaries(signal)
+    if (!resolved.adbPath) {
+      throw new Error(
+        'Android ADB executable was not found. Configure Android SDK/ADB in Settings -> Android Emulator or install platform-tools.'
+      )
+    }
+    return resolved.adbPath
+  }
+
+  async getEnvironmentStatus(signal?: AbortSignal): Promise<AndroidEnvironmentStatus> {
+    const resolved = await resolveAndroidBinaries(signal)
+    let adbVersion: string | null = null
+    if (resolved.adbPath) {
+      try {
+        const result = await execBinaryText(resolved.adbPath, ['version'], { timeoutMs: 5_000, signal })
+        adbVersion = parseAdbVersion(result.stdout)
+      } catch (error) {
+        logger.warn('Failed to query adb version', { error })
+      }
+    }
+    return {
+      adbPath: resolved.adbPath,
+      adbSource: resolved.adbSource,
+      emulatorPath: resolved.emulatorPath,
+      adbVersion,
+      managedPlatformToolsInstalled: resolved.managedPlatformToolsInstalled,
+      managedPlatformToolsDir: resolved.managedPlatformToolsDir,
+      sdkRoot: resolved.sdkRoot,
+      sdkManagerPath: resolved.sdkManagerPath,
+      avdManagerPath: resolved.avdManagerPath,
+      javaAvailable: Boolean(resolved.javaPath),
+      managedSdkDir: resolved.managedSdkDir,
+      recommendedSystemImage: getRecommendedSystemImage()
+    }
+  }
+
+  async installCmdlineTools(
+    signal?: AbortSignal
+  ): Promise<{ sdkRoot: string; sdkManagerPath: string; avdManagerPath: string }> {
+    if (this.cmdlineInstallPromise) return this.cmdlineInstallPromise
+    this.cmdlineInstallPromise = (async () => {
+      const resolved = await resolveAndroidBinaries(signal)
+      const targetRoot = resolved.sdkRoot ?? resolved.managedSdkDir
+      const result = await installManagedCmdlineTools(targetRoot, signal)
+      await this.broadcastDevicesChanged().catch(() => undefined)
+      return result
+    })().finally(() => {
+      this.cmdlineInstallPromise = null
+    })
+    return this.cmdlineInstallPromise
+  }
+
+  async listSdkPackages(signal?: AbortSignal): Promise<AndroidSdkPackage[]> {
+    const resolved = await resolveAndroidBinaries(signal)
+    if (!resolved.sdkManagerPath || !resolved.sdkRoot) {
+      throw new Error('Android sdkmanager was not found. Install SDK cmdline-tools first.')
+    }
+    return listInstalledSdkPackages(resolved.sdkManagerPath, resolved.sdkRoot, resolved.javaPath, signal)
+  }
+
+  async installSdkPackages(
+    packages: readonly string[],
+    signal?: AbortSignal
+  ): Promise<{ installed: string[]; output: string }> {
+    const resolved = await resolveAndroidBinaries(signal)
+    if (!resolved.sdkManagerPath || !resolved.sdkRoot) {
+      throw new Error('Android sdkmanager was not found. Install SDK cmdline-tools first.')
+    }
+    if (!resolved.javaPath) {
+      throw new Error('Java (JDK) is required to run Android sdkmanager.')
+    }
+    const result = await runInstallSdkPackages(
+      resolved.sdkManagerPath,
+      resolved.sdkRoot,
+      packages,
+      resolved.javaPath,
+      signal
+    )
+    await this.broadcastDevicesChanged().catch(() => undefined)
+    return result
+  }
+
+  async createAvd(
+    name: string,
+    systemImage: string,
+    device?: string,
+    signal?: AbortSignal
+  ): Promise<{ name: string; created: boolean }> {
+    const resolved = await resolveAndroidBinaries(signal)
+    if (!resolved.avdManagerPath || !resolved.sdkRoot) {
+      throw new Error('Android avdmanager was not found. Install SDK cmdline-tools first.')
+    }
+    if (!resolved.javaPath) {
+      throw new Error('Java (JDK) is required to run Android avdmanager.')
+    }
+    const result = await createAndroidAvd(
+      resolved.avdManagerPath,
+      resolved.sdkRoot,
+      { name, systemImage, device },
+      resolved.javaPath,
+      signal
+    )
+    await this.broadcastDevicesChanged().catch(() => undefined)
+    return result
+  }
+
+  async deleteAvd(name: string, signal?: AbortSignal): Promise<void> {
+    const resolved = await resolveAndroidBinaries(signal)
+    if (!resolved.avdManagerPath || !resolved.sdkRoot) {
+      throw new Error('Android avdmanager was not found. Install SDK cmdline-tools first.')
+    }
+    if (!resolved.javaPath) {
+      throw new Error('Java (JDK) is required to run Android avdmanager.')
+    }
+    await deleteAndroidAvd(resolved.avdManagerPath, resolved.sdkRoot, name, resolved.javaPath, signal)
+    await this.broadcastDevicesChanged().catch(() => undefined)
+  }
+
+  private emitSetupProgress(progress: AndroidSetupProgress): void {
+    if (this.destroyed) return
+    application.get('IpcApiService').broadcast('android.setup_progress', progress)
+  }
+
+  /**
+   * One-click end-to-end environment setup: ensures JDK 17+, SDK cmdline-tools, platform-tools,
+   * emulator, system image, and a default AVD are installed and ready.
+   */
+  async setupEnvironment(
+    signal?: AbortSignal
+  ): Promise<{ status: AndroidEnvironmentStatus; defaultAvdName: string | null }> {
+    if (this.setupPromise) return this.setupPromise
+    this.setupPromise = (async () => {
+      try {
+        this.emitSetupProgress({ step: 'checking', message: 'Checking Android environment...', percent: 5 })
+        let resolved = await resolveAndroidBinaries(signal)
+
+        if (!resolved.javaPath) {
+          this.emitSetupProgress({ step: 'jdk', message: 'Downloading & installing JDK 17...', percent: 15 })
+          await installManagedJdk(application.getPath('feature.android.jdk'), signal)
+          resolved = await resolveAndroidBinaries(signal)
+        }
+
+        if (!resolved.sdkManagerPath || !resolved.avdManagerPath) {
+          this.emitSetupProgress({
+            step: 'cmdline_tools',
+            message: 'Downloading & installing Android SDK CLI (cmdline-tools)...',
+            percent: 35
+          })
+          const targetRoot = resolved.sdkRoot ?? resolved.managedSdkDir
+          await installManagedCmdlineTools(targetRoot, signal)
+          resolved = await resolveAndroidBinaries(signal)
+        }
+
+        if (!resolved.sdkManagerPath || !resolved.avdManagerPath || !resolved.sdkRoot) {
+          throw new Error('Failed to locate Android SDK cmdline-tools after installation')
+        }
+
+        const recommendedImage = getRecommendedSystemImage()
+        const requiredPackages = ['platform-tools', 'emulator', recommendedImage]
+        const installed = await listInstalledSdkPackages(
+          resolved.sdkManagerPath,
+          resolved.sdkRoot,
+          resolved.javaPath,
+          signal
+        ).catch(() => [] as AndroidSdkPackage[])
+        const installedIds = new Set(installed.map((pkg) => pkg.id))
+        const missingPackages = requiredPackages.filter((pkg) => !installedIds.has(pkg))
+
+        if (missingPackages.length > 0) {
+          this.emitSetupProgress({
+            step: 'sdk_packages',
+            message: `Installing SDK packages (${missingPackages.join(', ')})...`,
+            percent: 40
+          })
+          await runInstallSdkPackages(
+            resolved.sdkManagerPath,
+            resolved.sdkRoot,
+            missingPackages,
+            resolved.javaPath,
+            signal,
+            ({ percent, line }) => {
+              const mappedPercent = percent !== undefined ? 40 + Math.round((percent / 100) * 44) : 55
+              this.emitSetupProgress({
+                step: 'sdk_packages',
+                message: line,
+                percent: mappedPercent
+              })
+            }
+          )
+          resolved = await resolveAndroidBinaries(signal)
+        }
+
+        const list = await this.listDevicesAndAvds(signal)
+        let defaultAvdName = list.avds[0]?.name ?? null
+        if (list.avds.length === 0 && resolved.avdManagerPath && resolved.sdkRoot) {
+          defaultAvdName = 'Cherry_Pixel_API_35'
+          this.emitSetupProgress({
+            step: 'avd',
+            message: `Creating default AVD (${defaultAvdName})...`,
+            percent: 85
+          })
+          await createAndroidAvd(
+            resolved.avdManagerPath,
+            resolved.sdkRoot,
+            { name: defaultAvdName, systemImage: recommendedImage, device: 'pixel_7' },
+            resolved.javaPath,
+            signal
+          )
+        }
+
+        await this.broadcastDevicesChanged().catch(() => undefined)
+        const status = await this.getEnvironmentStatus(signal)
+        this.emitSetupProgress({ step: 'done', message: 'Android environment is ready.', percent: 100 })
+        return { status, defaultAvdName }
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error)
+        this.emitSetupProgress({ step: 'error', message, percent: 0 })
+        throw error
+      }
+    })().finally(() => {
+      this.setupPromise = null
+    })
+    return this.setupPromise
+  }
+
+  async installPlatformTools(signal?: AbortSignal): Promise<{ adbPath: string; adbVersion: string | null }> {
+    if (this.installPromise) return this.installPromise
+    this.installPromise = (async () => {
+      const adbPath = await installManagedPlatformTools(signal)
+      let adbVersion: string | null = null
+      try {
+        const result = await execBinaryText(adbPath, ['version'], { timeoutMs: 5_000, signal })
+        adbVersion = parseAdbVersion(result.stdout)
+      } catch {
+        adbVersion = null
+      }
+      await this.broadcastDevicesChanged().catch(() => undefined)
+      return { adbPath, adbVersion }
+    })().finally(() => {
+      this.installPromise = null
+    })
+    return this.installPromise
+  }
+
+  async listDevicesAndAvds(signal?: AbortSignal): Promise<{
+    devices: AndroidDeviceInfo[]
+    avds: AndroidAvdInfo[]
+    remoteEndpoints: AndroidRemoteEndpoint[]
+  }> {
+    const resolved = await resolveAndroidBinaries(signal)
+    const remoteEndpoints = application.get('PreferenceService').get('app.android.remote_endpoints') ?? []
+    let devices: AndroidDeviceInfo[] = []
+    if (resolved.adbPath) {
+      const result = await execBinaryText(resolved.adbPath, ['devices', '-l'], { timeoutMs: 8_000, signal })
+      devices = parseAdbDevices(result.stdout)
+      await Promise.all(
+        devices.map(async (device) => {
+          if (device.state !== 'device') return
+          try {
+            const sizeResult = await execBinaryText(resolved.adbPath!, ['-s', device.id, 'shell', 'wm', 'size'], {
+              timeoutMs: 4_000,
+              signal
+            })
+            device.screenSize = parseScreenSize(sizeResult.stdout)
+          } catch {
+            // Keep screenSize optional if wm size fails during boot.
+          }
+        })
+      )
+    }
+
+    let avds: AndroidAvdInfo[] = []
+    if (resolved.emulatorPath) {
+      try {
+        const sdkEnv = resolved.sdkRoot ? buildSdkEnv(resolved.sdkRoot, resolved.javaPath) : undefined
+        const avdResult = await execBinaryText(resolved.emulatorPath, ['-list-avds'], {
+          timeoutMs: 8_000,
+          signal,
+          env: sdkEnv
+        })
+        avds = parseAvdList(avdResult.stdout)
+        await this.matchRunningAvds(resolved.adbPath, devices, avds, signal)
+      } catch (error) {
+        logger.warn('Failed to list Android AVDs', { error })
+      }
+    }
+
+    return { devices, avds, remoteEndpoints }
+  }
+
+  private async matchRunningAvds(
+    adbPath: string | null,
+    devices: AndroidDeviceInfo[],
+    avds: AndroidAvdInfo[],
+    signal?: AbortSignal
+  ): Promise<void> {
+    if (!adbPath || avds.length === 0) return
+    const emulators = devices.filter((d) => d.id.startsWith('emulator-') && d.state === 'device')
+    await Promise.all(
+      emulators.map(async (device) => {
+        try {
+          const result = await execBinaryText(adbPath, ['-s', device.id, 'emu', 'avd', 'name'], {
+            timeoutMs: 3_000,
+            signal
+          })
+          const avdName = result.stdout
+            .split(/\r?\n/)
+            .map((line) => line.trim())
+            .find((line) => line.length > 0 && line !== 'OK')
+          const match = avdName ? avds.find((item) => item.name === avdName) : undefined
+          if (match) match.runningDeviceId = device.id
+        } catch {
+          // Ignore devices that do not support `emu avd name`.
+        }
+      })
+    )
+  }
+
+  private async broadcastDevicesChanged(): Promise<void> {
+    if (this.destroyed) return
+    const { devices, avds } = await this.listDevicesAndAvds()
+    application.get('IpcApiService').broadcast('android.devices_changed', { devices, avds })
+  }
+
+  async startAvd(
+    name: string,
+    optionsOrHeadless: boolean | AndroidAvdLaunchOptions = false,
+    signal?: AbortSignal
+  ): Promise<{ deviceId?: string; started: boolean }> {
+    const trimmed = name.trim()
+    if (!trimmed) throw new Error('AVD name is required')
+    const launchOptions: AndroidAvdLaunchOptions =
+      typeof optionsOrHeadless === 'boolean' ? { headless: optionsOrHeadless } : optionsOrHeadless
+    const resolved = await resolveAndroidBinaries(signal)
+    if (!resolved.emulatorPath) {
+      throw new Error('Android emulator binary was not found. Configure Android SDK path in Settings.')
+    }
+    const { devices, avds } = await this.listDevicesAndAvds(signal)
+    const existing = avds.find((a) => a.name === trimmed)
+    if (!existing) {
+      throw new Error(`AVD "${trimmed}" was not found`)
+    }
+    if (existing.runningDeviceId && !launchOptions.readOnly && launchOptions.port === undefined) {
+      return { deviceId: existing.runningDeviceId, started: true }
+    }
+
+    const args = buildEmulatorLaunchArgs(trimmed, launchOptions)
+    const sdkEnv = resolved.sdkRoot ? buildSdkEnv(resolved.sdkRoot, resolved.javaPath) : undefined
+    spawnDetachedEmulator(resolved.emulatorPath, args, sdkEnv)
+
+    const knownIds = new Set(devices.map((d) => d.id))
+    const deadline = Date.now() + 20_000
+    while (Date.now() < deadline && !signal?.aborted) {
+      await new Promise((resolve) => setTimeout(resolve, 1_500))
+      const next = await this.listDevicesAndAvds(signal).catch(() => null)
+      const matchedAvd = next?.avds.find((a) => a.name === trimmed && a.runningDeviceId)
+      if (matchedAvd?.runningDeviceId) {
+        await this.broadcastDevicesChanged().catch(() => undefined)
+        return { deviceId: matchedAvd.runningDeviceId, started: true }
+      }
+      const newEmulator = next?.devices.find(
+        (d) => d.id.startsWith('emulator-') && d.state === 'device' && !knownIds.has(d.id)
+      )
+      if (newEmulator) {
+        await this.broadcastDevicesChanged().catch(() => undefined)
+        return { deviceId: newEmulator.id, started: true }
+      }
+    }
+
+    await this.broadcastDevicesChanged().catch(() => undefined)
+    return { started: true }
+  }
+
+  async stopEmulator(deviceId: string, signal?: AbortSignal): Promise<void> {
+    const adbPath = await this.requireAdbPath(signal)
+    this.stopDeviceStream(deviceId)
+    this.snapshots.delete(deviceId)
+    if (isRemoteSerial(deviceId)) {
+      await execBinaryText(adbPath, ['disconnect', deviceId], { timeoutMs: 8_000, signal })
+    } else {
+      await execBinaryText(adbPath, ['-s', deviceId, 'emu', 'kill'], { timeoutMs: 8_000, signal })
+    }
+    await this.broadcastDevicesChanged().catch(() => undefined)
+  }
+
+  async connectRemote(
+    host: string,
+    port: number,
+    options: { label?: string; save?: boolean; signal?: AbortSignal } = {}
+  ): Promise<{ deviceId: string; connected: boolean; endpoint: AndroidRemoteEndpoint }> {
+    const validated = validateRemoteHostPort(host, port)
+    const adbPath = await this.requireAdbPath(options.signal)
+    const target = `${validated.host}:${validated.port}`
+    const result = await execBinaryText(adbPath, ['connect', target], { timeoutMs: 12_000, signal: options.signal })
+    const output = `${result.stdout}\n${result.stderr}`.trim()
+    const connected = /connected to|already connected to/i.test(output)
+    if (!connected) {
+      throw new Error(output || `Failed to connect to ${target}`)
+    }
+
+    const endpoint: AndroidRemoteEndpoint = {
+      id: target,
+      label: options.label?.trim() || target,
+      host: validated.host,
+      port: validated.port
+    }
+    if (options.save) {
+      const prefs = application.get('PreferenceService')
+      const current = prefs.get('app.android.remote_endpoints') ?? []
+      const next = [...current.filter((item) => item.id !== endpoint.id), endpoint]
+      await prefs.set('app.android.remote_endpoints', next)
+    }
+
+    await this.broadcastDevicesChanged().catch(() => undefined)
+    return { deviceId: target, connected: true, endpoint }
+  }
+
+  async disconnectRemote(host: string, port: number, removeSaved = false, signal?: AbortSignal): Promise<void> {
+    const validated = validateRemoteHostPort(host, port)
+    const target = `${validated.host}:${validated.port}`
+    this.stopDeviceStream(target)
+    this.snapshots.delete(target)
+    const resolved = await resolveAndroidBinaries(signal)
+    if (resolved.adbPath) {
+      await execBinaryText(resolved.adbPath, ['disconnect', target], { timeoutMs: 8_000, signal }).catch(
+        () => undefined
+      )
+    }
+    if (removeSaved) {
+      const prefs = application.get('PreferenceService')
+      const current = prefs.get('app.android.remote_endpoints') ?? []
+      await prefs.set(
+        'app.android.remote_endpoints',
+        current.filter((item) => item.id !== target)
+      )
+    }
+    await this.broadcastDevicesChanged().catch(() => undefined)
+  }
+
+  getControls(): AndroidControlState[] {
+    return [...this.controls.values()].map(({ deviceId, ownerId, label, status }) => ({
+      deviceId,
+      ownerId,
+      label,
+      status
+    }))
+  }
+
+  private broadcastControlsChanged(): void {
+    if (this.destroyed) return
+    application.get('IpcApiService').broadcast('android.controls_changed', this.getControls())
+  }
+
+  stopAgentControl(deviceId: string): void {
+    const existing = this.controls.get(deviceId)
+    if (existing) {
+      existing.abort.abort()
+      existing.status = 'stopped'
+    } else {
+      const controller = new AbortController()
+      controller.abort()
+      this.controls.set(deviceId, {
+        deviceId,
+        ownerId: 'user',
+        label: 'Stopped by user',
+        status: 'stopped',
+        abort: controller
+      })
+    }
+    this.broadcastControlsChanged()
+  }
+
+  resumeAgentControl(deviceId: string): void {
+    const existing = this.controls.get(deviceId)
+    if (existing?.status === 'stopped') {
+      this.controls.delete(deviceId)
+      this.broadcastControlsChanged()
+    }
+  }
+
+  private stopAllAgentControls(): void {
+    let changed = false
+    for (const [deviceId, record] of this.controls.entries()) {
+      record.abort.abort()
+      if (record.status !== 'stopped') {
+        record.status = 'stopped'
+        changed = true
+      } else {
+        this.controls.delete(deviceId)
+        changed = true
+      }
+    }
+    if (changed) this.broadcastControlsChanged()
+  }
+
+  private assertAgentControlAllowed(deviceId: string, owner: AndroidControlOwner): AbortSignal {
+    if (this.destroyed) throw new Error('AndroidEmulatorService is shut down')
+    const enabled = application.get('PreferenceService').get('app.android.agent_control.enabled')
+    if (!enabled) {
+      throw new Error('Android Emulator control is disabled in Settings -> Android Emulator.')
+    }
+    const existing = this.controls.get(deviceId)
+    if (existing?.status === 'stopped') {
+      throw new Error(
+        'The user stopped AI control for this Android device. Only the user can resume it from the emulator panel.'
+      )
+    }
+    if (existing && existing.ownerId !== owner.ownerId) {
+      existing.ownerId = owner.ownerId
+      existing.label = owner.label
+      this.broadcastControlsChanged()
+    } else if (!existing) {
+      this.controls.set(deviceId, {
+        deviceId,
+        ownerId: owner.ownerId,
+        label: owner.label,
+        status: 'active',
+        abort: new AbortController()
+      })
+      this.broadcastControlsChanged()
+    }
+    const record = this.controls.get(deviceId)!
+    return owner.signal ? AbortSignal.any([record.abort.signal, owner.signal]) : record.abort.signal
+  }
+
+  async resolveTargetDeviceId(requestedDeviceId?: string, signal?: AbortSignal): Promise<string> {
+    if (requestedDeviceId?.trim()) return requestedDeviceId.trim()
+    const { devices } = await this.listDevicesAndAvds(signal)
+    const online = devices.filter((d) => d.state === 'device')
+    if (online.length === 0) {
+      throw new Error('No online Android device or emulator found. Start an AVD or connect an ADB device first.')
+    }
+    if (online.length > 1) {
+      throw new Error(
+        `Multiple Android devices are online (${online.map((d) => d.id).join(', ')}). Specify deviceId explicitly.`
+      )
+    }
+    return online[0].id
+  }
+
+  async observeDevice(owner: AndroidControlOwner, requestedDeviceId?: string): Promise<AndroidObserveResult> {
+    const deviceId = await this.resolveTargetDeviceId(requestedDeviceId, owner.signal)
+    const signal = this.assertAgentControlAllowed(deviceId, owner)
+    const adbPath = await this.requireAdbPath(signal)
+
+    return this.getMutex(deviceId).runExclusive(async () => {
+      const frame = await captureScreenFrame(adbPath, deviceId, { maxWidth: AI_OBSERVE_MAX_WIDTH, signal })
+      const hierarchy = await dumpUiHierarchy(adbPath, deviceId, signal)
+      const snapshotId = randomUUID()
+      const elements = new Map<string, UiElementNode>()
+      for (const node of hierarchy.elements) {
+        elements.set(node.elementId, node)
+      }
+      this.snapshots.set(deviceId, {
+        snapshotId,
+        elements,
+        deviceWidth: frame.deviceWidth,
+        deviceHeight: frame.deviceHeight,
+        imageWidth: frame.width,
+        imageHeight: frame.height
+      })
+      return {
+        snapshotId,
+        deviceId,
+        outline: hierarchy.outline,
+        truncated: hierarchy.truncated,
+        width: frame.width,
+        height: frame.height,
+        deviceWidth: frame.deviceWidth,
+        deviceHeight: frame.deviceHeight,
+        mimeType: frame.mimeType,
+        screenshotBase64: frame.dataBase64,
+        hierarchyError: hierarchy.error
+      }
+    })
+  }
+
+  private resolveCoordinates(
+    deviceId: string,
+    snapshotId: string | undefined,
+    elementId: string | undefined,
+    x: number | undefined,
+    y: number | undefined
+  ): { x: number; y: number } {
+    const snapshot = this.snapshots.get(deviceId)
+    if (elementId !== undefined) {
+      if (!snapshot || !snapshotId || snapshot.snapshotId !== snapshotId) {
+        throw new Error('Snapshot is missing or stale. Call android_observe again before acting on elementId.')
+      }
+      const node = snapshot.elements.get(elementId)
+      if (!node) {
+        throw new Error(`Element "${elementId}" not found in snapshot ${snapshotId}. Call android_observe again.`)
+      }
+      return { x: node.bounds.cx, y: node.bounds.cy }
+    }
+    if (x === undefined || y === undefined) {
+      throw new Error('Provide either elementId (with snapshotId) or both x and y coordinates.')
+    }
+    if (snapshot && snapshot.imageWidth > 0 && snapshot.imageHeight > 0) {
+      return {
+        x: Math.round((x * snapshot.deviceWidth) / snapshot.imageWidth),
+        y: Math.round((y * snapshot.deviceHeight) / snapshot.imageHeight)
+      }
+    }
+    return { x: Math.round(x), y: Math.round(y) }
+  }
+
+  async actOnDevice(owner: AndroidControlOwner, input: AndroidActInput): Promise<string> {
+    const signal = this.assertAgentControlAllowed(input.deviceId, owner)
+    const adbPath = await this.requireAdbPath(signal)
+
+    return this.getMutex(input.deviceId).runExclusive(async () => {
+      const resolvedTap =
+        input.action === 'tap' || input.action === 'long_press'
+          ? this.resolveCoordinates(input.deviceId, input.snapshotId, input.elementId, input.x, input.y)
+          : input.action === 'type_text' && input.elementId !== undefined
+            ? this.resolveCoordinates(input.deviceId, input.snapshotId, input.elementId, undefined, undefined)
+            : undefined
+      const resolvedSwipe = input.action === 'swipe' ? this.resolveSwipeCoordinates(input) : undefined
+
+      try {
+        switch (input.action) {
+          case 'tap': {
+            await sendTap(adbPath, input.deviceId, resolvedTap!.x, resolvedTap!.y, signal)
+            return `Tapped (${resolvedTap!.x}, ${resolvedTap!.y}) on ${input.deviceId}`
+          }
+          case 'long_press': {
+            await sendLongPress(
+              adbPath,
+              input.deviceId,
+              resolvedTap!.x,
+              resolvedTap!.y,
+              input.durationMs ?? 800,
+              signal
+            )
+            return `Long-pressed (${resolvedTap!.x}, ${resolvedTap!.y}) on ${input.deviceId}`
+          }
+          case 'swipe': {
+            await sendSwipe(
+              adbPath,
+              input.deviceId,
+              resolvedSwipe!.fromX,
+              resolvedSwipe!.fromY,
+              resolvedSwipe!.toX,
+              resolvedSwipe!.toY,
+              input.durationMs ?? 300,
+              signal
+            )
+            return `Swiped (${resolvedSwipe!.fromX}, ${resolvedSwipe!.fromY}) -> (${resolvedSwipe!.toX}, ${resolvedSwipe!.toY}) on ${input.deviceId}`
+          }
+          case 'type_text': {
+            if (resolvedTap) {
+              await sendTap(adbPath, input.deviceId, resolvedTap.x, resolvedTap.y, signal)
+            }
+            await sendText(adbPath, input.deviceId, input.text, signal)
+            return `Typed text (${input.text.length} chars) on ${input.deviceId}`
+          }
+          case 'key_event': {
+            await sendKeyEvent(adbPath, input.deviceId, input.key, signal)
+            return `Sent key ${input.key} on ${input.deviceId}`
+          }
+        }
+      } catch (error) {
+        this.snapshots.delete(input.deviceId)
+        throw error
+      }
+    })
+  }
+
+  private resolveSwipeCoordinates(input: Extract<AndroidActInput, { action: 'swipe' }>): {
+    fromX: number
+    fromY: number
+    toX: number
+    toY: number
+  } {
+    const snapshot = this.snapshots.get(input.deviceId)
+    if (input.fromX !== undefined && input.fromY !== undefined && input.toX !== undefined && input.toY !== undefined) {
+      if (snapshot && snapshot.imageWidth > 0 && snapshot.imageHeight > 0) {
+        return {
+          fromX: Math.round((input.fromX * snapshot.deviceWidth) / snapshot.imageWidth),
+          fromY: Math.round((input.fromY * snapshot.deviceHeight) / snapshot.imageHeight),
+          toX: Math.round((input.toX * snapshot.deviceWidth) / snapshot.imageWidth),
+          toY: Math.round((input.toY * snapshot.deviceHeight) / snapshot.imageHeight)
+        }
+      }
+      return { fromX: input.fromX, fromY: input.fromY, toX: input.toX, toY: input.toY }
+    }
+
+    const w = snapshot?.deviceWidth ?? 1080
+    const h = snapshot?.deviceHeight ?? 1920
+    const cx = Math.round(w / 2)
+    const cy = Math.round(h / 2)
+    switch (input.direction ?? 'up') {
+      case 'up':
+        return { fromX: cx, fromY: Math.round(h * 0.72), toX: cx, toY: Math.round(h * 0.28) }
+      case 'down':
+        return { fromX: cx, fromY: Math.round(h * 0.28), toX: cx, toY: Math.round(h * 0.72) }
+      case 'left':
+        return { fromX: Math.round(w * 0.8), fromY: cy, toX: Math.round(w * 0.2), toY: cy }
+      case 'right':
+        return { fromX: Math.round(w * 0.2), fromY: cy, toX: Math.round(w * 0.8), toY: cy }
+    }
+  }
+
+  async manageApp(owner: AndroidControlOwner, input: AndroidAppInput): Promise<unknown> {
+    const signal = this.assertAgentControlAllowed(input.deviceId, owner)
+    const adbPath = await this.requireAdbPath(signal)
+    return this.getMutex(input.deviceId).runExclusive(async () => {
+      switch (input.action) {
+        case 'list_packages':
+          return listPackages(adbPath, input.deviceId, input.includeSystem ?? false, signal)
+        case 'install_apk': {
+          this.snapshots.delete(input.deviceId)
+          return installApk(adbPath, input.deviceId, input.apkPath, signal)
+        }
+        case 'uninstall': {
+          this.snapshots.delete(input.deviceId)
+          const output = await uninstallApp(adbPath, input.deviceId, input.packageName, signal)
+          return { uninstalled: true, packageName: input.packageName, output }
+        }
+        case 'launch':
+          await launchApp(adbPath, input.deviceId, input.packageName, signal)
+          return { launched: true, packageName: input.packageName }
+        case 'stop':
+          await stopApp(adbPath, input.deviceId, input.packageName, signal)
+          return { stopped: true, packageName: input.packageName }
+        case 'push_file': {
+          const output = await pushFile(adbPath, input.deviceId, input.localPath, input.remotePath, signal)
+          return { pushed: true, output }
+        }
+        case 'pull_file': {
+          const output = await pullFile(adbPath, input.deviceId, input.remotePath, input.localPath, signal)
+          return { pulled: true, output }
+        }
+      }
+    })
+  }
+
+  async runShell(owner: AndroidControlOwner, deviceId: string, command: string): Promise<string> {
+    const signal = this.assertAgentControlAllowed(deviceId, owner)
+    const adbPath = await this.requireAdbPath(signal)
+    return this.getMutex(deviceId).runExclusive(async () => {
+      const output = await runDeviceShell(adbPath, deviceId, command, signal)
+      if (output.length <= MAX_SHELL_OUTPUT_CHARS) return output
+      return `${output.slice(0, MAX_SHELL_OUTPUT_CHARS)}\n... (truncated at ${MAX_SHELL_OUTPUT_CHARS} chars)`
+    })
+  }
+
+  // -- Direct user UI actions (bypass agent control lock, still serialized per device) --
+
+  async listPackagesDirect(
+    deviceId: string,
+    includeSystem = false,
+    signal?: AbortSignal
+  ): Promise<AndroidPackageInfo[]> {
+    const adbPath = await this.requireAdbPath(signal)
+    return this.getMutex(deviceId).runExclusive(() => listPackages(adbPath, deviceId, includeSystem, signal))
+  }
+
+  async installApkDirect(
+    deviceId: string,
+    apkPath: string,
+    signal?: AbortSignal
+  ): Promise<{ installed: boolean; apkPath: string; output: string }> {
+    const adbPath = await this.requireAdbPath(signal)
+    return this.getMutex(deviceId).runExclusive(async () => {
+      this.snapshots.delete(deviceId)
+      const res = await installApk(adbPath, deviceId, apkPath, signal)
+      return { installed: true, ...res }
+    })
+  }
+
+  async installApkFromUrlDirect(
+    deviceId: string,
+    url: string,
+    signal?: AbortSignal
+  ): Promise<{ installed: boolean; apkPath: string; output: string }> {
+    const adbPath = await this.requireAdbPath(signal)
+    return this.getMutex(deviceId).runExclusive(async () => {
+      this.snapshots.delete(deviceId)
+      const res = await installApkFromUrl(adbPath, deviceId, url, signal)
+      return { installed: true, ...res }
+    })
+  }
+
+  async launchAppDirect(deviceId: string, packageName: string, signal?: AbortSignal): Promise<void> {
+    const adbPath = await this.requireAdbPath(signal)
+    await this.getMutex(deviceId).runExclusive(() => launchApp(adbPath, deviceId, packageName, signal))
+  }
+
+  async stopAppDirect(deviceId: string, packageName: string, signal?: AbortSignal): Promise<void> {
+    const adbPath = await this.requireAdbPath(signal)
+    await this.getMutex(deviceId).runExclusive(() => stopApp(adbPath, deviceId, packageName, signal))
+  }
+
+  async clearAppDataDirect(deviceId: string, packageName: string, signal?: AbortSignal): Promise<void> {
+    const adbPath = await this.requireAdbPath(signal)
+    await this.getMutex(deviceId).runExclusive(async () => {
+      this.snapshots.delete(deviceId)
+      await clearAppData(adbPath, deviceId, packageName, signal)
+    })
+  }
+
+  async openAppInfoDirect(deviceId: string, packageName: string, signal?: AbortSignal): Promise<void> {
+    const adbPath = await this.requireAdbPath(signal)
+    await this.getMutex(deviceId).runExclusive(() => openAppInfo(adbPath, deviceId, packageName, signal))
+  }
+
+  async uninstallAppDirect(deviceId: string, packageName: string, signal?: AbortSignal): Promise<void> {
+    const adbPath = await this.requireAdbPath(signal)
+    await this.getMutex(deviceId).runExclusive(async () => {
+      this.snapshots.delete(deviceId)
+      await uninstallApp(adbPath, deviceId, packageName, signal)
+    })
+  }
+
+  async sendTapDirect(deviceId: string, x: number, y: number, signal?: AbortSignal): Promise<void> {
+    const adbPath = await this.requireAdbPath(signal)
+    await this.getMutex(deviceId).runExclusive(() => sendTap(adbPath, deviceId, x, y, signal))
+  }
+
+  async sendLongPressDirect(
+    deviceId: string,
+    x: number,
+    y: number,
+    durationMs?: number,
+    signal?: AbortSignal
+  ): Promise<void> {
+    const adbPath = await this.requireAdbPath(signal)
+    await this.getMutex(deviceId).runExclusive(() => sendLongPress(adbPath, deviceId, x, y, durationMs, signal))
+  }
+
+  async sendSwipeDirect(
+    deviceId: string,
+    fromX: number,
+    fromY: number,
+    toX: number,
+    toY: number,
+    durationMs?: number,
+    signal?: AbortSignal
+  ): Promise<void> {
+    const adbPath = await this.requireAdbPath(signal)
+    await this.getMutex(deviceId).runExclusive(() =>
+      sendSwipe(adbPath, deviceId, fromX, fromY, toX, toY, durationMs, signal)
+    )
+  }
+
+  async sendTextDirect(deviceId: string, text: string, signal?: AbortSignal): Promise<void> {
+    const adbPath = await this.requireAdbPath(signal)
+    await this.getMutex(deviceId).runExclusive(() => sendText(adbPath, deviceId, text, signal))
+  }
+
+  async sendKeyDirect(deviceId: string, key: AndroidKeyCode, signal?: AbortSignal): Promise<void> {
+    const adbPath = await this.requireAdbPath(signal)
+    await this.getMutex(deviceId).runExclusive(() => sendKeyEvent(adbPath, deviceId, key, signal))
+  }
+
+  private async executeMacroSteps(
+    adbPath: string,
+    deviceId: string,
+    steps: readonly AndroidMacroStep[],
+    repeat = 1,
+    signal?: AbortSignal
+  ): Promise<number> {
+    const count = Math.max(1, Math.min(20, repeat))
+    let executed = 0
+    for (let r = 0; r < count; r++) {
+      for (const step of steps) {
+        if (signal?.aborted) throw new Error('Macro execution aborted')
+        switch (step.type) {
+          case 'tap':
+            await sendTap(adbPath, deviceId, step.x, step.y, signal)
+            break
+          case 'long_press':
+            await sendLongPress(adbPath, deviceId, step.x, step.y, step.durationMs, signal)
+            break
+          case 'swipe':
+            await sendSwipe(adbPath, deviceId, step.fromX, step.fromY, step.toX, step.toY, step.durationMs, signal)
+            break
+          case 'key':
+            await sendKeyEvent(adbPath, deviceId, step.key, signal)
+            break
+          case 'text':
+            await sendText(adbPath, deviceId, step.text, signal)
+            break
+          case 'wait':
+            await new Promise<void>((resolve, reject) => {
+              const timer = setTimeout(resolve, step.ms)
+              signal?.addEventListener(
+                'abort',
+                () => {
+                  clearTimeout(timer)
+                  reject(new Error('Macro execution aborted'))
+                },
+                { once: true }
+              )
+            })
+            break
+        }
+        executed++
+      }
+    }
+    this.snapshots.delete(deviceId)
+    return executed
+  }
+
+  async runMacro(
+    owner: AndroidControlOwner,
+    deviceId: string,
+    steps: readonly AndroidMacroStep[],
+    repeat = 1
+  ): Promise<{ executedSteps: number }> {
+    const signal = this.assertAgentControlAllowed(deviceId, owner)
+    const adbPath = await this.requireAdbPath(signal)
+    const executedSteps = await this.getMutex(deviceId).runExclusive(() =>
+      this.executeMacroSteps(adbPath, deviceId, steps, repeat, signal)
+    )
+    return { executedSteps }
+  }
+
+  async runMacroDirect(
+    deviceId: string,
+    steps: readonly AndroidMacroStep[],
+    repeat = 1,
+    signal?: AbortSignal
+  ): Promise<{ executedSteps: number }> {
+    const adbPath = await this.requireAdbPath(signal)
+    const executedSteps = await this.getMutex(deviceId).runExclusive(() =>
+      this.executeMacroSteps(adbPath, deviceId, steps, repeat, signal)
+    )
+    return { executedSteps }
+  }
+
+  async saveScreenshotDirect(deviceId: string, signal?: AbortSignal): Promise<{ path: string }> {
+    const adbPath = await this.requireAdbPath(signal)
+    const filePath = await this.getMutex(deviceId).runExclusive(() =>
+      this.mediaManager.saveScreenshotToFile(adbPath, deviceId, signal)
+    )
+    return { path: filePath }
+  }
+
+  async startRecordingDirect(deviceId: string, signal?: AbortSignal): Promise<{ started: boolean }> {
+    const adbPath = await this.requireAdbPath(signal)
+    await this.mediaManager.startRecording(adbPath, deviceId)
+    return { started: true }
+  }
+
+  async stopRecordingDirect(deviceId: string, signal?: AbortSignal): Promise<{ path: string | null }> {
+    const adbPath = await this.requireAdbPath(signal)
+    const filePath = await this.mediaManager.stopRecording(adbPath, deviceId)
+    return { path: filePath }
+  }
+
+  async startLiveStreamDirect(deviceId: string, rtmpUrl: string, signal?: AbortSignal): Promise<{ started: boolean }> {
+    const adbPath = await this.requireAdbPath(signal)
+    await this.mediaManager.startLiveStream(adbPath, deviceId, rtmpUrl)
+    return { started: true }
+  }
+
+  stopLiveStreamDirect(deviceId: string): void {
+    this.mediaManager.stopLiveStream(deviceId)
+  }
+
+  getMediaStatusDirect(deviceId: string): AndroidMediaStatus {
+    return this.mediaManager.getStatus(deviceId)
+  }
+
+  async setGpsDirect(
+    deviceId: string,
+    latitude: number,
+    longitude: number,
+    altitude?: number,
+    signal?: AbortSignal
+  ): Promise<void> {
+    const adbPath = await this.requireAdbPath(signal)
+    await setGpsLocation(adbPath, deviceId, latitude, longitude, altitude, signal)
+  }
+
+  async setBatteryDirect(deviceId: string, level: number, charging: boolean, signal?: AbortSignal): Promise<void> {
+    const adbPath = await this.requireAdbPath(signal)
+    await setBatteryState(adbPath, deviceId, level, charging, signal)
+  }
+
+  async resetBatteryDirect(deviceId: string, signal?: AbortSignal): Promise<void> {
+    const adbPath = await this.requireAdbPath(signal)
+    await resetBatteryState(adbPath, deviceId, signal)
+  }
+
+  async setNetworkProfileDirect(
+    deviceId: string,
+    speed: AndroidNetworkProfile,
+    delay?: string,
+    signal?: AbortSignal
+  ): Promise<void> {
+    const adbPath = await this.requireAdbPath(signal)
+    await setNetworkProfile(adbPath, deviceId, speed, delay, signal)
+  }
+
+  async setHttpProxyDirect(deviceId: string, host?: string, port?: number, signal?: AbortSignal): Promise<void> {
+    const adbPath = await this.requireAdbPath(signal)
+    await setHttpProxy(adbPath, deviceId, host, port, signal)
+  }
+
+  async setSensorDirect(
+    deviceId: string,
+    sensor: AndroidSensorType,
+    x: number,
+    y: number,
+    z: number,
+    signal?: AbortSignal
+  ): Promise<void> {
+    const adbPath = await this.requireAdbPath(signal)
+    await setSensorValue(adbPath, deviceId, sensor, x, y, z, signal)
+  }
+
+  async syncClipboardDirect(deviceId: string, text: string, signal?: AbortSignal): Promise<void> {
+    const adbPath = await this.requireAdbPath(signal)
+    await syncClipboardToDevice(adbPath, deviceId, text, signal)
+  }
+
+  async listSharedFilesDirect(
+    deviceId: string,
+    remoteDir?: string,
+    signal?: AbortSignal
+  ): Promise<AndroidDeviceFile[]> {
+    const adbPath = await this.requireAdbPath(signal)
+    return listDeviceFiles(adbPath, deviceId, remoteDir, signal)
+  }
+
+  async pushSharedFileDirect(
+    deviceId: string,
+    localPath: string,
+    signal?: AbortSignal
+  ): Promise<{ remotePath: string }> {
+    const adbPath = await this.requireAdbPath(signal)
+    const remotePath = await pushToSharedFolder(adbPath, deviceId, localPath, signal)
+    return { remotePath }
+  }
+
+  async pullSharedFileDirect(
+    deviceId: string,
+    remotePath: string,
+    signal?: AbortSignal
+  ): Promise<{ localPath: string }> {
+    const adbPath = await this.requireAdbPath(signal)
+    const localPath = await pullFromSharedFolder(adbPath, deviceId, remotePath, signal)
+    return { localPath }
+  }
+
+  async captureScreenshotDirect(
+    deviceId: string,
+    signal?: AbortSignal,
+    format: 'png' | 'jpeg' = 'png'
+  ): Promise<AndroidFrame> {
+    const adbPath = await this.requireAdbPath(signal)
+    const frame = await this.getMutex(deviceId).runExclusive(() =>
+      captureScreenFrame(adbPath, deviceId, { maxWidth: STREAM_MAX_WIDTH, format, signal })
+    )
+    return {
+      deviceId,
+      mimeType: frame.mimeType,
+      dataBase64: frame.dataBase64,
+      width: frame.width,
+      height: frame.height,
+      capturedAt: frame.capturedAt
+    }
+  }
+
+  startStream(deviceId: string, viewerId: string, intervalMs = DEFAULT_STREAM_INTERVAL_MS): void {
+    if (this.destroyed) return
+    let session = this.streams.get(deviceId)
+    if (!session) {
+      session = {
+        deviceId,
+        viewers: new Set([viewerId]),
+        intervalMs,
+        inFlight: false,
+        stopped: false
+      }
+      this.streams.set(deviceId, session)
+      this.scheduleNextFrame(session, 0)
+      return
+    }
+    session.viewers.add(viewerId)
+    session.intervalMs = Math.min(session.intervalMs, intervalMs)
+  }
+
+  stopStream(viewerId: string, deviceId?: string): void {
+    const targets = deviceId ? [deviceId] : [...this.streams.keys()]
+    for (const id of targets) {
+      const session = this.streams.get(id)
+      if (!session) continue
+      session.viewers.delete(viewerId)
+      if (session.viewers.size === 0) {
+        this.stopDeviceStream(id)
+      }
+    }
+  }
+
+  private stopDeviceStream(deviceId: string): void {
+    const session = this.streams.get(deviceId)
+    if (!session) return
+    session.stopped = true
+    if (session.timer) clearTimeout(session.timer)
+    this.streams.delete(deviceId)
+  }
+
+  private scheduleNextFrame(session: StreamSession, delayMs: number): void {
+    if (this.destroyed || session.stopped || session.viewers.size === 0) return
+    if (session.timer) clearTimeout(session.timer)
+    session.timer = setTimeout(() => {
+      void this.captureAndBroadcastFrame(session)
+    }, delayMs)
+    session.timer.unref?.()
+  }
+
+  private async captureAndBroadcastFrame(session: StreamSession): Promise<void> {
+    if (this.destroyed || session.stopped || session.inFlight || session.viewers.size === 0) return
+    session.inFlight = true
+    const started = Date.now()
+    try {
+      const frame = await this.captureScreenshotDirect(session.deviceId, undefined, 'jpeg')
+      if (!this.destroyed && !session.stopped && session.viewers.size > 0) {
+        application.get('IpcApiService').broadcast('android.frame', frame)
+      }
+    } catch (error) {
+      logger.debug('Android stream frame capture failed', { deviceId: session.deviceId, error })
+    } finally {
+      session.inFlight = false
+      const elapsed = Date.now() - started
+      const nextDelay = Math.max(40, session.intervalMs - elapsed)
+      this.scheduleNextFrame(session, nextDelay)
+    }
+  }
+
+  createMcpEndpoint(owner: AndroidControlOwner): BuiltinMcpEndpoint {
+    return {
+      createServer: () => createAndroidMcpServer(this, owner),
+      close: async () => undefined
+    }
+  }
+}

@@ -210,14 +210,10 @@ describe('Seedream size source switching', () => {
       })
       return (
         <>
-          <button
-            type="button"
-            onClick={() => void switchModel({ providerId: draft.providerId, modelId: 'doubao-seedream-5-5' })}>
+          <button onClick={() => void switchModel({ providerId: draft.providerId, modelId: 'doubao-seedream-5-5' })}>
             Select Seedream
           </button>
-          <button type="button" onClick={() => setOpen(true)}>
-            Open settings
-          </button>
+          <button onClick={() => setOpen(true)}>Open settings</button>
           {open && <PaintingSettings painting={draft} onConfigChange={update} />}
         </>
       )

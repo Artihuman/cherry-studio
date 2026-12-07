@@ -1,12 +1,14 @@
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import type { NoteRenameResult, NotesTreeNode } from '@renderer/types/note'
 import { fetchNoteSummary } from '@renderer/utils/aiGeneration'
 
 import { useNotesEditing } from '../hooks/useNotesEditing'
 
+vi.mock('@renderer/ipc', () => ({ ipcApi: { request: vi.fn() } }))
 vi.mock('@renderer/utils/aiGeneration', () => ({ fetchNoteSummary: vi.fn() }))
 vi.mock('@renderer/services/toast', () => ({ toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() } }))
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
@@ -32,7 +34,7 @@ function deferred<T>() {
 beforeEach(() => {
   vi.clearAllMocks()
   vi.mocked(fetchNoteSummary).mockResolvedValue('Roadmap')
-  Object.assign(window, { api: { file: { readExternal: vi.fn().mockResolvedValue('note body') } } })
+  vi.mocked(ipcApi.request).mockResolvedValue('note body')
 })
 
 // Protect settled feedback, pending state, and the page's sole ownership of operation errors.
@@ -89,7 +91,7 @@ describe('useNotesEditing outcomes', () => {
   it.each(['null', 'rejection', 'empty source'])('leaves the name unchanged for %s', async (failure) => {
     if (failure === 'null') vi.mocked(fetchNoteSummary).mockResolvedValue(null)
     if (failure === 'rejection') vi.mocked(fetchNoteSummary).mockRejectedValue(new Error('offline'))
-    if (failure === 'empty source') vi.mocked(window.api.file.readExternal).mockResolvedValue('  ')
+    if (failure === 'empty source') vi.mocked(ipcApi.request).mockResolvedValue('  ')
     const onRenameNode = vi.fn()
     const { result } = renderHook(() => useNotesEditing({ onRenameNode }))
     await act(async () => {

@@ -1,7 +1,5 @@
-import { electronAPI } from '@electron-toolkit/preload'
-import type { OpenDialogOptions } from 'electron'
-import { contextBridge, ipcRenderer, webUtils } from 'electron'
-import type { CreateDirectoryOptions } from 'webdav'
+import { electronAPI, type ElectronAPI } from '@electron-toolkit/preload'
+import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron'
 
 import type { DataApiDataChangeEffect, DataRequest, DataResponse } from '@shared/data/api/types'
 import type { CacheEntry, CacheSyncMessage } from '@shared/data/cache/cacheTypes'
@@ -10,202 +8,73 @@ import type {
   UnifiedPreferenceMultipleResultType,
   UnifiedPreferenceType
 } from '@shared/data/preference/preferenceTypes'
-import type { FileEntry } from '@shared/data/types/file'
-import type { FileMetadata } from '@shared/data/types/legacyFile'
-import type { TraceDataCursor, TraceDataResult } from '@shared/data/types/trace'
 import { IpcError } from '@shared/ipc/errors/IpcError'
+import type { IpcRoute } from '@shared/ipc/schemas/ipcSchemas'
+import type { InputFor, OutputFor } from '@shared/ipc/types'
 import { IpcChannel } from '@shared/IpcChannel'
-import type { BackupResult, LocalBackupConfig, S3Config, WebDavConfig } from '@shared/types/backup'
-import type { MenuAnchor, NativePopupMenuModel, NativePopupMenuResult } from '@shared/types/command'
-import type {
-  AbsoluteFilePath,
-  CreateInternalEntryIpcParams,
-  DirectoryEntry,
-  DirectoryListOptions,
-  EnsureExternalEntryIpcParams,
-  GetPhysicalPathIpcParams
-} from '@shared/types/file'
-import type { ShortcutPreferenceKey } from '@shared/types/shortcut'
-import type { CommandId } from '@shared/utils/command'
+import type { LogLevel, LogSourceWithContext } from '@shared/types/logger'
+import type { PythonExecutionRequest, PythonExecutionResponse } from '@shared/types/pythonExecution'
 import { resolveSafeExternalUrl } from '@shared/utils/externalUrlSafety'
 
 import { ipcApi } from './ipc'
 
-type ShortcutRegistrationConflictPayload = {
-  key: ShortcutPreferenceKey
-  accelerator?: string
-  hasConflict: boolean
+async function requestIpc<R extends IpcRoute>(route: R, input: InputFor<R>): Promise<OutputFor<R>> {
+  const result = await ipcApi.request(route, input)
+  if (typeof result !== 'object' || result === null || !('ok' in result)) {
+    throw new Error('Invalid IpcApi result')
+  }
+  if (result.ok === true && 'data' in result) {
+    return result.data as OutputFor<R>
+  }
+  if (result.ok === false && 'error' in result) {
+    const error = result.error
+    if (
+      typeof error === 'object' &&
+      error !== null &&
+      'code' in error &&
+      typeof error.code === 'string' &&
+      'message' in error &&
+      typeof error.message === 'string'
+    ) {
+      throw IpcError.fromJSON({
+        code: error.code,
+        message: error.message,
+        data: 'data' in error ? error.data : undefined
+      })
+    }
+  }
+  throw new Error('Invalid IpcApi result')
 }
 
 // Custom APIs for renderer
 const api = {
-  select: (options: Electron.OpenDialogOptions) => ipcRenderer.invoke(IpcChannel.App_Select, options),
-  hasWritePermission: (path: string) => ipcRenderer.invoke(IpcChannel.App_HasWritePermission, path),
-  resolvePath: (path: string) => ipcRenderer.invoke(IpcChannel.App_ResolvePath, path),
-  isPathInside: (childPath: string, parentPath: string) =>
-    ipcRenderer.invoke(IpcChannel.App_IsPathInside, childPath, parentPath),
-  system: {
-    getHostname: () => ipcRenderer.invoke(IpcChannel.System_GetHostname)
-    // Git Bash is resolved in the main process (settingsBuilder); no renderer API.
+  /**
+   * Renderer → main log forwarding.
+   *
+   * A named method rather than the raw bridge on purpose: `preload.ts` no longer
+   * exposes `ipcRenderer`, so a script injected into one of these windows has no
+   * generic channel dispatcher to reach every main-process handler with.
+   */
+  app: {
+    logToMain: (source: LogSourceWithContext, level: LogLevel, message: string, data?: unknown[]): Promise<void> =>
+      ipcRenderer.invoke(IpcChannel.App_LogToMain, source, level, message, data)
   },
-  backup: {
-    restore: (path: string) => ipcRenderer.invoke(IpcChannel.Backup_Restore, path),
-    // Direct backup methods (copy IndexedDB/LocalStorage directories directly)
-    backup: (fileName: string, destinationPath: string, skipBackupFile?: boolean) =>
-      ipcRenderer.invoke(IpcChannel.Backup_Backup, fileName, destinationPath, skipBackupFile),
-    backupToWebdav: (webdavConfig: WebDavConfig): Promise<BackupResult<boolean>> =>
-      ipcRenderer.invoke(IpcChannel.Backup_BackupToWebdav, webdavConfig),
-    restoreFromWebdav: (webdavConfig: WebDavConfig) =>
-      ipcRenderer.invoke(IpcChannel.Backup_RestoreFromWebdav, webdavConfig),
-    listWebdavFiles: (webdavConfig: WebDavConfig) =>
-      ipcRenderer.invoke(IpcChannel.Backup_ListWebdavFiles, webdavConfig),
-    createDirectory: (webdavConfig: WebDavConfig, path: string, options?: CreateDirectoryOptions) =>
-      ipcRenderer.invoke(IpcChannel.Backup_CreateDirectory, webdavConfig, path, options),
-    deleteWebdavFile: (fileName: string, webdavConfig: WebDavConfig) =>
-      ipcRenderer.invoke(IpcChannel.Backup_DeleteWebdavFile, fileName, webdavConfig),
-    backupToLocalDir: (fileName: string | undefined, localConfig: LocalBackupConfig): Promise<BackupResult<string>> =>
-      ipcRenderer.invoke(IpcChannel.Backup_BackupToLocalDir, fileName, localConfig),
-    restoreFromLocalBackup: (fileName: string, localBackupDir?: string) =>
-      ipcRenderer.invoke(IpcChannel.Backup_RestoreFromLocalBackup, fileName, localBackupDir),
-    listLocalBackupFiles: (localBackupDir?: string) =>
-      ipcRenderer.invoke(IpcChannel.Backup_ListLocalBackupFiles, localBackupDir),
-    deleteLocalBackupFile: (fileName: string, localBackupDir?: string) =>
-      ipcRenderer.invoke(IpcChannel.Backup_DeleteLocalBackupFile, fileName, localBackupDir),
-    checkWebdavConnection: (webdavConfig: WebDavConfig) =>
-      ipcRenderer.invoke(IpcChannel.Backup_CheckConnection, webdavConfig),
-    backupToS3: (s3Config: S3Config): Promise<BackupResult<unknown>> =>
-      ipcRenderer.invoke(IpcChannel.Backup_BackupToS3, s3Config),
-    restoreFromS3: (s3Config: S3Config) => ipcRenderer.invoke(IpcChannel.Backup_RestoreFromS3, s3Config),
-    listS3Files: (s3Config: S3Config) => ipcRenderer.invoke(IpcChannel.Backup_ListS3Files, s3Config),
-    deleteS3File: (fileName: string, s3Config: S3Config) =>
-      ipcRenderer.invoke(IpcChannel.Backup_DeleteS3File, fileName, s3Config)
-  },
+  // BackupManager was migrated to IpcApi — see `ipcApi.request('backup.*')`.
   file: {
-    select: (options?: OpenDialogOptions): Promise<FileMetadata[] | null> =>
-      ipcRenderer.invoke(IpcChannel.File_Select, options),
-    createInternalEntry: (params: CreateInternalEntryIpcParams): Promise<FileEntry> =>
-      ipcRenderer.invoke(IpcChannel.File_CreateInternalEntry, params),
-    ensureExternalEntry: (params: EnsureExternalEntryIpcParams): Promise<FileEntry> =>
-      ipcRenderer.invoke(IpcChannel.File_EnsureExternalEntry, params),
-    getPhysicalPath: (params: GetPhysicalPathIpcParams): Promise<AbsoluteFilePath> =>
-      ipcRenderer.invoke(IpcChannel.File_GetPhysicalPath, params),
-    runSweep: () => ipcRenderer.invoke(IpcChannel.File_RunSweep),
-    deleteExternalFile: (filePath: string) => ipcRenderer.invoke(IpcChannel.File_DeleteExternalFile, filePath),
-    deleteExternalDir: (dirPath: string) => ipcRenderer.invoke(IpcChannel.File_DeleteExternalDir, dirPath),
-    move: (path: string, newPath: string) => ipcRenderer.invoke(IpcChannel.File_Move, path, newPath),
-    moveDir: (dirPath: string, newDirPath: string) => ipcRenderer.invoke(IpcChannel.File_MoveDir, dirPath, newDirPath),
-    rename: (path: string, newName: string) => ipcRenderer.invoke(IpcChannel.File_Rename, path, newName),
-    renameDir: (dirPath: string, newName: string) => ipcRenderer.invoke(IpcChannel.File_RenameDir, dirPath, newName),
-    readExternal: (filePath: string, detectEncoding?: boolean) =>
-      ipcRenderer.invoke(IpcChannel.File_ReadExternal, filePath, detectEncoding),
-    get: (filePath: string): Promise<FileMetadata | null> => ipcRenderer.invoke(IpcChannel.File_Get, filePath),
-    createTempFile: (fileName: string): Promise<string> => ipcRenderer.invoke(IpcChannel.File_CreateTempFile, fileName),
-    mkdir: (dirPath: string) => ipcRenderer.invoke(IpcChannel.File_Mkdir, dirPath),
-    write: (filePath: string, data: Uint8Array | string) => ipcRenderer.invoke(IpcChannel.File_Write, filePath, data),
-    open: (options?: OpenDialogOptions) => ipcRenderer.invoke(IpcChannel.File_Open, options),
-    save: (path: string, content: string | NodeJS.ArrayBufferView, options?: any): Promise<string | null> =>
-      ipcRenderer.invoke(IpcChannel.File_Save, path, content, options),
-    selectFolder: (options?: OpenDialogOptions): Promise<string | null> =>
-      ipcRenderer.invoke(IpcChannel.File_SelectFolder, options),
-    saveImage: (name: string, data: string): Promise<boolean> =>
-      ipcRenderer.invoke(IpcChannel.File_SaveImage, name, data),
-    binaryImage: (fileId: string) => ipcRenderer.invoke(IpcChannel.File_BinaryImage, fileId),
-    getPathForFile: (file: File) => webUtils.getPathForFile(file),
-    listDirectory: (dirPath: string, options?: DirectoryListOptions) =>
-      ipcRenderer.invoke(IpcChannel.File_ListDirectory, dirPath, options),
-    listDirectoryEntries: (dirPath: string, options?: DirectoryListOptions): Promise<DirectoryEntry[]> =>
-      ipcRenderer.invoke(IpcChannel.File_ListDirectoryEntries, dirPath, options),
-    checkFileName: (dirPath: string, fileName: string, isFile: boolean) =>
-      ipcRenderer.invoke(IpcChannel.File_CheckFileName, dirPath, fileName, isFile),
-    validateNotesDirectory: (dirPath: string) => ipcRenderer.invoke(IpcChannel.File_ValidateNotesDirectory, dirPath),
-    // Legacy file-watcher bindings (`startFileWatcher` / `stopFileWatcher`
-    // / `pauseFileWatcher` / `resumeFileWatcher` / `onFileChange`) and
-    // `getDirectoryStructure` were removed alongside the Notes migration
-    // to `DirectoryTreeBuilder` (see docs/dev/references/file/directory-tree.md).
-    // mutations via `window.api.tree.onMutation` instead.
-    batchUploadMarkdown: (filePaths: string[], targetPath: string) =>
-      ipcRenderer.invoke(IpcChannel.File_BatchUploadMarkdown, filePaths, targetPath)
-  },
-  fs: {
-    read: (pathOrUrl: string, encoding?: BufferEncoding) => ipcRenderer.invoke(IpcChannel.Fs_Read, pathOrUrl, encoding),
-    readText: (pathOrUrl: string): Promise<string> => ipcRenderer.invoke(IpcChannel.Fs_ReadText, pathOrUrl)
-  },
-  command: {
-    showNativePopupMenu: (
-      model: NativePopupMenuModel<CommandId>,
-      anchor?: MenuAnchor
-    ): Promise<NativePopupMenuResult<CommandId> | undefined> =>
-      ipcRenderer.invoke(IpcChannel.NativeCommandPopupMenu_Show, model, anchor)
-  },
-  aes: {
-    decrypt: (encryptedData: string, iv: string, secretKey: string) =>
-      ipcRenderer.invoke(IpcChannel.Aes_Decrypt, encryptedData, iv, secretKey)
+    getPathForFile: (file: File) => webUtils.getPathForFile(file)
   },
   shell: {
     openExternal: async (url: string, options?: Electron.OpenExternalOptions): Promise<void> => {
       if (!resolveSafeExternalUrl(url)) throw new Error('Blocked openExternal for invalid URL')
-      const result = await ipcApi.request('system.shell.open_external_website', { url, options })
-      if (typeof result !== 'object' || result === null || !('ok' in result)) {
-        throw new Error('Invalid IpcApi result')
-      }
-      if (result.ok === true && 'data' in result && result.data === undefined) return
-      if (result.ok === false && 'error' in result) {
-        const error = result.error
-        if (
-          typeof error === 'object' &&
-          error !== null &&
-          'code' in error &&
-          typeof error.code === 'string' &&
-          'message' in error &&
-          typeof error.message === 'string'
-        ) {
-          throw IpcError.fromJSON({
-            code: error.code,
-            message: error.message,
-            data: 'data' in error ? error.data : undefined
-          })
-        }
-      }
-      throw new Error('Invalid IpcApi result')
+      await requestIpc('system.shell.open_external_website', { url, options })
     }
-  },
-  copilot: {
-    getAuthMessage: (headers?: Record<string, string>) =>
-      ipcRenderer.invoke(IpcChannel.Copilot_GetAuthMessage, headers),
-    getCopilotToken: (device_code: string, headers?: Record<string, string>) =>
-      ipcRenderer.invoke(IpcChannel.Copilot_GetCopilotToken, device_code, headers),
-    saveCopilotToken: (access_token: string) => ipcRenderer.invoke(IpcChannel.Copilot_SaveCopilotToken, access_token),
-    getToken: (headers?: Record<string, string>) => ipcRenderer.invoke(IpcChannel.Copilot_GetToken, headers),
-    logout: () => ipcRenderer.invoke(IpcChannel.Copilot_Logout),
-    getUser: (token: string) => ipcRenderer.invoke(IpcChannel.Copilot_GetUser, token)
   },
   // CherryIN OAuth + Codex / Grok CLI OAuth migrated to IpcApi — see
   // `ipcApi.request('oauth.*' | 'cherryin.*')`.
   // BinaryManager tool manager was migrated to IpcApi — see `window.api.ipcApi` / `ipcApi.request('binary.*')`.
-  nutstore: {
-    getSSOUrl: () => ipcRenderer.invoke(IpcChannel.Nutstore_GetSsoUrl),
-    decryptToken: (token: string) => ipcRenderer.invoke(IpcChannel.Nutstore_DecryptToken, token),
-    getDirectoryContents: (token: string, path: string) =>
-      ipcRenderer.invoke(IpcChannel.Nutstore_GetDirectoryContents, token, path)
-  },
-  quoteToMainWindow: (text: string) => ipcRenderer.invoke(IpcChannel.App_QuoteToMain, text),
   // setDisableHardwareAcceleration: (isDisable: boolean) =>
   //   ipcRenderer.invoke(IpcChannel.App_SetDisableHardwareAcceleration, isDisable),
   // setUseSystemTitleBar: (isActive: boolean) => ipcRenderer.invoke(IpcChannel.App_SetUseSystemTitleBar, isActive),
-  trace: {
-    getData: (topicId: string, traceId: string, cursor?: TraceDataCursor): Promise<TraceDataResult> =>
-      ipcRenderer.invoke(IpcChannel.TRACE_GET_DATA, topicId, traceId, cursor)
-  },
-  shortcut: {
-    onRegistrationConflict: (callback: (payload: ShortcutRegistrationConflictPayload) => void): (() => void) => {
-      const channel = IpcChannel.Shortcut_RegistrationConflict
-      const listener = (_: Electron.IpcRendererEvent, payload: ShortcutRegistrationConflictPayload) => callback(payload)
-      ipcRenderer.on(channel, listener)
-      return () => {
-        ipcRenderer.removeListener(channel, listener)
-      }
-    }
-  },
   // CacheService related APIs
   cache: {
     // Broadcast sync message to other windows
@@ -251,22 +120,51 @@ const api = {
       return () => ipcRenderer.off(IpcChannel.DataApi_DataChanged, listener)
     }
   },
+  // Python reverse RPC: main asks, the Pyodide-owning renderer answers.
+  python: {
+    onExecutionRequest: (callback: (request: PythonExecutionRequest) => void): (() => void) => {
+      const listener = (_: IpcRendererEvent, request: PythonExecutionRequest) => callback(request)
+      ipcRenderer.on(IpcChannel.Python_ExecutionRequest, listener)
+      return () => ipcRenderer.off(IpcChannel.Python_ExecutionRequest, listener)
+    },
+    respond: (response: PythonExecutionResponse): void => {
+      ipcRenderer.send(IpcChannel.Python_ExecutionResponse, response)
+    }
+  },
+  // Per-frame tab drag: a documented R→M escape hatch (see ipc-migration-guide).
+  tab: {
+    moveWindow: (payload: { tabId: string; x: number; y: number }): void => {
+      ipcRenderer.send(IpcChannel.Tab_MoveWindow, payload)
+    }
+  },
   // IpcApi RPC channel — generic forwarder; the typed facade lives in src/renderer/ipc
   ipcApi
 }
+
+/**
+ * Only read-only process facts cross the bridge.
+ *
+ * The rest of the toolkit handle (`ipcRenderer`, `webFrame`, `webUtils`) is
+ * deliberately not exposed: an `ipcRenderer` on `window` turns any script that
+ * reaches this page — model output, MCP results, webview content — into a
+ * caller of every main-process handler. Narrow methods on `api` replace it, and
+ * `preload/simplest.ts` keeps the full handle only for the two one-shot system
+ * windows that have no untrusted content.
+ */
+const electronBridge: Pick<ElectronAPI, 'process'> = { process: electronAPI.process }
 
 // Use `contextBridge` APIs to expose Electron APIs to
 // renderer only if context isolation is enabled, otherwise
 // just add to the DOM global.
 if (process.contextIsolated) {
   try {
-    contextBridge.exposeInMainWorld('electron', electronAPI)
+    contextBridge.exposeInMainWorld('electron', electronBridge)
     contextBridge.exposeInMainWorld('api', api)
   } catch (error) {
     console.error('[Preload]Failed to expose APIs:', error as Error)
   }
 } else {
-  window.electron = electronAPI
+  window.electron = electronBridge
   window.api = api
 }
 

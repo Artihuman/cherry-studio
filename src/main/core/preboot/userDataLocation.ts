@@ -5,6 +5,12 @@ import { app } from 'electron'
 
 import { loggerService } from '@logger'
 import { DEV_PROFILE_ROOT, resolveDevUserDataPath } from '@main/core/paths/constants'
+import {
+  DATA_ROOT,
+  DATA_ROOT_BLOCKED_BY_LEGACY_PROFILE,
+  DATA_ROOT_REQUESTED_DIR,
+  DATA_ROOT_SOURCE
+} from '@main/core/paths/dataRoot'
 import { isLinux, isPortable, isWin } from '@main/core/platform'
 import { bootConfigService } from '@main/data/bootConfig'
 
@@ -70,11 +76,26 @@ export function resolveUserDataLocation(): void {
     return
   }
 
-  if (isPortable) {
-    const portableDir = process.env.PORTABLE_EXECUTABLE_DIR
-    const portablePath = path.join(portableDir || app.getPath('exe'), 'data')
-    app.setPath('userData', portablePath)
-    logger.info('userData set for portable build', { portablePath })
+  if (DATA_ROOT) {
+    const dataPath = path.join(DATA_ROOT, 'data')
+    // `app.setPath` rejects a directory that does not exist yet, and the data
+    // root resolver deliberately does not pre-create userData — an empty one
+    // reads as an already-initialised profile.
+    fs.mkdirSync(dataPath, { recursive: true })
+    app.setPath('userData', dataPath)
+    logger.info('userData set from data root', { dataPath, source: DATA_ROOT_SOURCE })
+    return
+  }
+
+  if (DATA_ROOT_REQUESTED_DIR) {
+    // Write-protected media (a locked USB stick, a read-only share), or a marker
+    // that would have replaced an existing system-drive profile: staying on
+    // Electron's default keeps the app usable instead of failing every write —
+    // but the data now lives on the system drive, so say so loudly.
+    logger.warn('Data root is not usable, falling back to system defaults', {
+      requestedDir: DATA_ROOT_REQUESTED_DIR,
+      blockedByLegacyProfile: DATA_ROOT_BLOCKED_BY_LEGACY_PROFILE
+    })
   }
 }
 

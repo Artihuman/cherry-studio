@@ -10,7 +10,7 @@ import {
   CommandKeyboardLayer,
   CommandProvider
 } from '@renderer/components/command'
-import { TabIdProvider } from '@renderer/components/layout/TabIdProvider'
+import { TabIdProvider } from '@renderer/components/shell/TabIdProvider'
 import { useCommandContextReader } from '@renderer/hooks/command'
 import { TabsContext, type TabsContextValue } from '@renderer/hooks/tab'
 import { getNumberShortcutUpdates } from '@renderer/utils/numberShortcuts'

@@ -243,7 +243,10 @@ vi.mock('@renderer/utils/markdown', () => ({
   updateCodeBlock: vi.fn((content) => content)
 }))
 
-vi.mock('@renderer/utils/message/composerTokens', () => ({
+import type * as MessageUtils from '@renderer/utils/message'
+
+vi.mock('@renderer/utils/message', async (importOriginal) => ({
+  ...(await importOriginal<typeof MessageUtils>()),
   getComposerTextFromParts: vi.fn(() => '')
 }))
 

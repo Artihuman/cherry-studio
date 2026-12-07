@@ -1,22 +1,16 @@
 import { randomUUID } from 'node:crypto'
 
+import { ipcMain, type IpcMainEvent } from 'electron'
+
 import { application } from '@application'
+import { loggerService } from '@logger'
 import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
+import { validateSender } from '@main/core/security/validateSender'
 import { WindowType } from '@main/core/window/types'
 import { IpcChannel } from '@shared/IpcChannel'
+import type { PythonExecutionRequest, PythonExecutionResponse } from '@shared/types/pythonExecution'
 
-interface PythonExecutionRequest {
-  id: string
-  script: string
-  context: Record<string, any>
-  timeout: number
-}
-
-interface PythonExecutionResponse {
-  id: string
-  result?: string
-  error?: string
-}
+const logger = loggerService.withContext('PythonService')
 
 /**
  * Service for executing Python code by communicating with the PyodideService in the renderer process
@@ -42,8 +36,23 @@ export class PythonService extends BaseService {
     }
   }
 
+  /**
+   * Renderer-as-server reply for the reverse RPC started by `executeScript`.
+   *
+   * The request is broadcast to the main window, so any frame sharing that
+   * renderer can answer it — and an answer resolves a pending script result.
+   * Gate the caller before touching `pendingRequests`; one-way channel, so an
+   * untrusted reply is dropped instead of answered with an error.
+   */
   private registerIpcHandlers() {
-    this.ipcOn(IpcChannel.Python_ExecutionResponse, (_, response: PythonExecutionResponse) => {
+    const onResponse = (event: IpcMainEvent, response: PythonExecutionResponse) => {
+      if (!validateSender(event)) {
+        logger.warn('Rejected python execution response from untrusted sender', {
+          senderType: event.sender?.getType(),
+          senderUrl: event.senderFrame?.url
+        })
+        return
+      }
       const request = this.pendingRequests.get(response.id)
       if (request) {
         clearTimeout(request.timeoutId)
@@ -54,7 +63,10 @@ export class PythonService extends BaseService {
           request.resolve(response.result || '')
         }
       }
-    })
+    }
+
+    ipcMain.on(IpcChannel.Python_ExecutionResponse, onResponse)
+    this.registerDisposable(() => ipcMain.removeListener(IpcChannel.Python_ExecutionResponse, onResponse))
   }
 
   /**

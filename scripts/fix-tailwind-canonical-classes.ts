@@ -3,30 +3,9 @@ import { createRequire } from 'node:module'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import {
-  type CallExpression,
-  type JsxAttributeName,
-  type Node,
-  type NoSubstitutionTemplateLiteral,
-  ScriptKind,
-  type SourceFile,
-  type StringLiteral
-} from '@typescript/native/ast'
-import {
-  isCallExpression,
-  isIdentifier,
-  isJsxAttribute,
-  isJsxExpression,
-  isJsxNamespacedName,
-  isNoSubstitutionTemplateLiteral,
-  isObjectLiteralExpression,
-  isPropertyAssignment,
-  isStringLiteral
-} from '@typescript/native/ast/is'
-import { API } from '@typescript/native/sync'
+import ts from '@typescript/typescript6'
 import { __unstable__loadDesignSystem } from 'tailwindcss'
 
-type StringLiteralLike = StringLiteral | NoSubstitutionTemplateLiteral
 type DesignSystem = Awaited<ReturnType<typeof __unstable__loadDesignSystem>>
 
 type Replacement = {
@@ -62,21 +41,21 @@ const CANONICALIZE_OPTIONS = { rem: 16, collapse: false, logicalToPhysical: fals
 
 const requireFromCwd = createRequire(`${process.cwd()}${path.sep}`)
 
-function getScriptKind(filePath: string): ScriptKind {
+function getScriptKind(filePath: string): ts.ScriptKind {
   const ext = path.extname(filePath)
-  if (ext === '.tsx') return ScriptKind.TSX
-  if (ext === '.jsx') return ScriptKind.JSX
-  if (ext === '.js' || ext === '.mjs' || ext === '.cjs') return ScriptKind.JS
-  return ScriptKind.TS
+  if (ext === '.tsx') return ts.ScriptKind.TSX
+  if (ext === '.jsx') return ts.ScriptKind.JSX
+  if (ext === '.js' || ext === '.mjs' || ext === '.cjs') return ts.ScriptKind.JS
+  return ts.ScriptKind.TS
 }
 
-function isCnCall(node: CallExpression): boolean {
-  return isIdentifier(node.expression) && node.expression.text === 'cn'
+function isCnCall(node: ts.CallExpression): boolean {
+  return ts.isIdentifier(node.expression) && node.expression.text === 'cn'
 }
 
-function getJsxAttributeName(name: JsxAttributeName): string | null {
-  if (isIdentifier(name)) return name.text
-  if (isJsxNamespacedName(name)) return `${name.namespace.text}:${name.name.text}`
+function getJsxAttributeName(name: ts.JsxAttributeName): string | null {
+  if (ts.isIdentifier(name)) return name.text
+  if (ts.isJsxNamespacedName(name)) return `${name.namespace.text}:${name.name.text}`
   return null
 }
 
@@ -84,7 +63,12 @@ function escapeTextForQuote(text: string, quote: string): string {
   return text.replace(/\\/g, '\\\\').replaceAll(quote, `\\${quote}`)
 }
 
-function makeStringReplacement(source: string, node: StringLiteralLike, nextText: string, count: number): Replacement {
+function makeStringReplacement(
+  source: string,
+  node: ts.StringLiteralLike,
+  nextText: string,
+  count: number
+): Replacement {
   const start = node.getStart()
   const end = node.getEnd()
   const quote = source[start]
@@ -123,7 +107,7 @@ function addLiteralReplacement(
   replacements: Replacement[],
   source: string,
   designSystem: DesignSystem,
-  node: StringLiteralLike
+  node: ts.StringLiteralLike
 ): void {
   const result = canonicalizeClassText(designSystem, node.text)
   if (result.count === 0) return
@@ -131,16 +115,16 @@ function addLiteralReplacement(
   replacements.push(makeStringReplacement(source, node, result.text, result.count))
 }
 
-function getLineNumber(sourceFile: SourceFile, position: number): number {
+function getLineNumber(sourceFile: ts.SourceFile, position: number): number {
   return sourceFile.getLineAndCharacterOfPosition(position).line + 1
 }
 
 function collectCanonicalClassFindings(
   findings: TailwindCanonicalClassFinding[],
   source: string,
-  sourceFile: SourceFile,
+  sourceFile: ts.SourceFile,
   designSystem: DesignSystem,
-  node: StringLiteralLike
+  node: ts.StringLiteralLike
 ): void {
   const tokens = node.text.trim().split(/\s+/).filter(Boolean)
   if (tokens.length === 0) return
@@ -163,37 +147,37 @@ function collectCanonicalClassFindings(
   }
 }
 
-function collectReplacements(api: API, source: string, filePath: string, designSystem: DesignSystem): Replacement[] {
+function collectReplacements(source: string, filePath: string, designSystem: DesignSystem): Replacement[] {
   const replacements: Replacement[] = []
-  using parsed = api.createSourceFile(filePath, source, { scriptKind: getScriptKind(filePath) })
-  const sourceFile = parsed.sourceFile
+  const sourceFile = ts.createSourceFile(filePath, source, ts.ScriptTarget.Latest, true, getScriptKind(filePath))
 
-  function visit(node: Node): void {
-    if (isJsxAttribute(node) && node.initializer) {
+  function visit(node: ts.Node): void {
+    if (ts.isJsxAttribute(node) && node.initializer) {
       const attributeName = getJsxAttributeName(node.name)
       if (attributeName && CLASS_ATTRIBUTES.has(attributeName)) {
-        if (isStringLiteral(node.initializer)) {
+        if (ts.isStringLiteral(node.initializer)) {
           addLiteralReplacement(replacements, source, designSystem, node.initializer)
         } else if (
-          isJsxExpression(node.initializer) &&
+          ts.isJsxExpression(node.initializer) &&
           node.initializer.expression &&
-          (isStringLiteral(node.initializer.expression) || isNoSubstitutionTemplateLiteral(node.initializer.expression))
+          (ts.isStringLiteral(node.initializer.expression) ||
+            ts.isNoSubstitutionTemplateLiteral(node.initializer.expression))
         ) {
           addLiteralReplacement(replacements, source, designSystem, node.initializer.expression)
         }
       }
     }
 
-    if (isCallExpression(node) && isCnCall(node)) {
+    if (ts.isCallExpression(node) && isCnCall(node)) {
       for (const argument of node.arguments) {
-        if (isStringLiteral(argument) || isNoSubstitutionTemplateLiteral(argument)) {
+        if (ts.isStringLiteral(argument) || ts.isNoSubstitutionTemplateLiteral(argument)) {
           addLiteralReplacement(replacements, source, designSystem, argument)
-        } else if (isObjectLiteralExpression(argument)) {
+        } else if (ts.isObjectLiteralExpression(argument)) {
           for (const property of argument.properties) {
             if (
-              isPropertyAssignment(property) &&
+              ts.isPropertyAssignment(property) &&
               property.name &&
-              (isStringLiteral(property.name) || isNoSubstitutionTemplateLiteral(property.name))
+              (ts.isStringLiteral(property.name) || ts.isNoSubstitutionTemplateLiteral(property.name))
             ) {
               addLiteralReplacement(replacements, source, designSystem, property.name)
             }
@@ -202,7 +186,7 @@ function collectReplacements(api: API, source: string, filePath: string, designS
       }
     }
 
-    node.forEachChild(visit)
+    ts.forEachChild(node, visit)
   }
 
   visit(sourceFile)
@@ -215,36 +199,35 @@ export function findTailwindCanonicalClassFindingsInContent(
   designSystem: DesignSystem
 ): TailwindCanonicalClassFinding[] {
   const findings: TailwindCanonicalClassFinding[] = []
-  using api = new API()
-  using parsed = api.createSourceFile(filePath, content, { scriptKind: getScriptKind(filePath) })
-  const sourceFile = parsed.sourceFile
+  const sourceFile = ts.createSourceFile(filePath, content, ts.ScriptTarget.Latest, true, getScriptKind(filePath))
 
-  function visit(node: Node): void {
-    if (isJsxAttribute(node) && node.initializer) {
+  function visit(node: ts.Node): void {
+    if (ts.isJsxAttribute(node) && node.initializer) {
       const attributeName = getJsxAttributeName(node.name)
       if (attributeName && CLASS_ATTRIBUTES.has(attributeName)) {
-        if (isStringLiteral(node.initializer)) {
+        if (ts.isStringLiteral(node.initializer)) {
           collectCanonicalClassFindings(findings, content, sourceFile, designSystem, node.initializer)
         } else if (
-          isJsxExpression(node.initializer) &&
+          ts.isJsxExpression(node.initializer) &&
           node.initializer.expression &&
-          (isStringLiteral(node.initializer.expression) || isNoSubstitutionTemplateLiteral(node.initializer.expression))
+          (ts.isStringLiteral(node.initializer.expression) ||
+            ts.isNoSubstitutionTemplateLiteral(node.initializer.expression))
         ) {
           collectCanonicalClassFindings(findings, content, sourceFile, designSystem, node.initializer.expression)
         }
       }
     }
 
-    if (isCallExpression(node) && isCnCall(node)) {
+    if (ts.isCallExpression(node) && isCnCall(node)) {
       for (const argument of node.arguments) {
-        if (isStringLiteral(argument) || isNoSubstitutionTemplateLiteral(argument)) {
+        if (ts.isStringLiteral(argument) || ts.isNoSubstitutionTemplateLiteral(argument)) {
           collectCanonicalClassFindings(findings, content, sourceFile, designSystem, argument)
-        } else if (isObjectLiteralExpression(argument)) {
+        } else if (ts.isObjectLiteralExpression(argument)) {
           for (const property of argument.properties) {
             if (
-              isPropertyAssignment(property) &&
+              ts.isPropertyAssignment(property) &&
               property.name &&
-              (isStringLiteral(property.name) || isNoSubstitutionTemplateLiteral(property.name))
+              (ts.isStringLiteral(property.name) || ts.isNoSubstitutionTemplateLiteral(property.name))
             ) {
               collectCanonicalClassFindings(findings, content, sourceFile, designSystem, property.name)
             }
@@ -253,7 +236,7 @@ export function findTailwindCanonicalClassFindingsInContent(
       }
     }
 
-    node.forEachChild(visit)
+    ts.forEachChild(node, visit)
   }
 
   visit(sourceFile)
@@ -352,10 +335,9 @@ export async function processPath(targetPath: string, designSystem: DesignSystem
     replacements: 0
   }
 
-  using api = new API()
   for (const filePath of files) {
     const source = await fs.readFile(filePath, 'utf8')
-    const replacements = collectReplacements(api, source, filePath, designSystem)
+    const replacements = collectReplacements(source, filePath, designSystem)
     if (replacements.length === 0) continue
 
     await fs.writeFile(filePath, applyReplacements(source, replacements))

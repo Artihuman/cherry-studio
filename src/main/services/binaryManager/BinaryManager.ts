@@ -2,7 +2,6 @@ import { execFile } from 'node:child_process'
 import fs from 'node:fs'
 import fsp from 'node:fs/promises'
 import { createRequire } from 'node:module'
-import os from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
 
@@ -22,12 +21,7 @@ import {
   mergePathSuffixes
 } from '@main/utils/binaryEnv'
 import { getBinaryName, isManagedBinaryPath } from '@main/utils/binaryResolver'
-import {
-  findAllCommandsInEnv,
-  findCommandInShellEnv,
-  findExecutable,
-  findMiseExecutable
-} from '@main/utils/commandResolver'
+import { findCommandInShellEnv, findExecutable, findMiseExecutable } from '@main/utils/commandResolver'
 import { isOutsidePath, isSameOrInside } from '@main/utils/file'
 import { CHINA_PIP_INDEXES, OFFICIAL_PIP_INDEX, CHINA_NPM_REGISTRY } from '@main/utils/packageRegistry'
 import { getInteractiveShellEnv, getRawShellEnv, refreshShellEnv } from '@main/utils/shellEnv'
@@ -1113,7 +1107,17 @@ export class BinaryManager extends BaseService {
       }
     }
 
-    return (await findAllCommandsInEnv(binaryName, process.env))[0] ?? null
+    try {
+      const { stdout } = await execFileAsync('which', [binaryName], { encoding: 'utf-8', timeout: 5000 })
+      const systemPath = stdout.trim().split(/\r?\n/)[0]
+      if (systemPath && fs.existsSync(systemPath)) {
+        return systemPath
+      }
+    } catch {
+      // not on PATH
+    }
+
+    return null
   }
 
   // Intentionally isolates HOME/XDG to prevent mise from reading user-level
@@ -1296,10 +1300,11 @@ export class BinaryManager extends BaseService {
     const timeoutMs = opts?.timeoutMs ?? MISE_COMMAND_TIMEOUT_MS
     const startedAt = Date.now()
     // cwd is always a throwaway tmp dir so mise never picks up a project-local
-    // mise.toml from the main process's working directory.
+    // mise.toml from the main process's working directory — and it follows the
+    // data root, so a portable install does not scribble in %TEMP% on C:.
     try {
       return await execFileAsync(this.miseBin, args, {
-        cwd: os.tmpdir(),
+        cwd: application.getPath('app.temp'),
         env,
         timeout: timeoutMs,
         ...(opts?.signal ? { signal: opts.signal, killSignal: 'SIGKILL' as const } : {})

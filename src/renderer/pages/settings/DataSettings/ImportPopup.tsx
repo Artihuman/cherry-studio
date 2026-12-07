@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { Alert, Button, Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@cherrystudio/ui'
 import { useInvalidateCache } from '@data/hooks/useDataApi'
 import { loggerService } from '@logger'
+import { ipcApi } from '@renderer/ipc'
 import { importService } from '@renderer/services/import'
 import { createPopup, type PopupInjectedProps } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
@@ -70,8 +71,10 @@ const PopupContainer: React.FC<Props> = ({ open, resolve, source }) => {
     setSelecting(true)
     try {
       // Select conversation JSON file
-      const file = await window.api.file.open({
-        filters: [{ name: t(translations.title), extensions: ['json'] }]
+      const file = await ipcApi.request('file.open_dialog', {
+        options: {
+          filters: [{ name: t(translations.title), extensions: ['json'] }]
+        }
       })
 
       setSelecting(false)

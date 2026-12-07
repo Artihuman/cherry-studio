@@ -4,7 +4,6 @@ import path from 'node:path'
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type * as CommandResolverModule from '@main/utils/commandResolver'
 import { CODE_CLI_TOOL_PRESETS } from '@shared/data/presets/codeCliTools'
 import type { CodeCliRunInput } from '@shared/ipc/schemas/codeCli'
 import type { BinaryRemoveRequest, BinaryRemoveResult } from '@shared/types/binary'
@@ -23,7 +22,6 @@ const claudeBinaryMock = vi.hoisted(() => ({ getInstalledExecutable: vi.fn<() =>
 const deepSeekHarnessMock = vi.hoisted(() => ({ writeConfigFiles: vi.fn() }))
 const hermesDashboardMock = vi.hoisted(() => ({ writeConfigFiles: vi.fn() }))
 const antigravityLaunchMock = vi.hoisted(() => vi.fn())
-const findAllCommandsInEnvMock = vi.hoisted(() => vi.fn<(name: string) => Promise<string[]>>())
 const skillServiceMock = vi.hoisted(() => ({
   syncBuiltinSkill: vi.fn<(folder: string, ...args: unknown[]) => Promise<boolean>>(() => Promise.resolve(false)),
   uninstallBuiltinSkill: vi.fn<(folder: string, ...args: unknown[]) => Promise<boolean>>(() => Promise.resolve(false))
@@ -117,11 +115,6 @@ vi.mock('@main/utils/bundledGit', () => ({
 
 vi.mock('@main/services/RegionService', () => ({
   regionService: { isInChina: vi.fn().mockResolvedValue(false) }
-}))
-
-vi.mock('@main/utils/commandResolver', async (importOriginal) => ({
-  ...(await importOriginal<typeof CommandResolverModule>()),
-  findAllCommandsInEnv: findAllCommandsInEnvMock
 }))
 
 vi.mock('child_process', () => ({
@@ -1254,7 +1247,6 @@ describe('CodeCliService', () => {
 
     beforeEach(async () => {
       Object.defineProperty(process, 'platform', { value: 'linux', configurable: true })
-      findAllCommandsInEnvMock.mockResolvedValue([])
       platformMock.isMac = false
       platformMock.isWin = false
       const fs = (await import('node:fs')).default
@@ -1273,14 +1265,28 @@ describe('CodeCliService', () => {
       })) as never)
     })
 
-    /** Only `hits` are found on PATH; the launch spawn emits 'spawn'. */
+    /** `which` probes report only `hits` as found; the final launch spawn emits 'spawn'. */
     async function mockLinuxSpawn(hits: string[]) {
-      findAllCommandsInEnvMock.mockImplementation(async (name) => (hits.includes(name) ? [`/usr/bin/${name}`] : []))
       const { spawn } = await import('child_process')
+      vi.mocked(spawn).mockImplementation(((cmd: string, args: string[]) => {
+        if (cmd === 'which') {
+          return {
+            on: (event: string, cb: (code: number) => void) => {
+              if (event === 'close') cb(hits.includes(args[0]) ? 0 : 1)
+            }
+          }
+        }
+        return {
+          once: (event: string, cb: () => void) => {
+            if (event === 'spawn') cb()
+          },
+          on: () => {}
+        }
+      }) as never)
       return spawn
     }
 
-    it('launches the first detected terminal (gnome-terminal)', async () => {
+    it('probes with `which` and launches the first detected terminal (gnome-terminal)', async () => {
       const spawn = await mockLinuxSpawn(['gnome-terminal'])
       const { codeCliService } = await loadModules()
 
@@ -1345,7 +1351,14 @@ describe('CodeCliService', () => {
 
     it('reports a failed launch when the terminal process errors at spawn', async () => {
       const { spawn } = await import('child_process')
-      vi.mocked(spawn).mockImplementation((() => {
+      vi.mocked(spawn).mockImplementation(((cmd: string) => {
+        if (cmd === 'which') {
+          return {
+            on: (event: string, cb: (code: number) => void) => {
+              if (event === 'close') cb(1)
+            }
+          }
+        }
         // The launch child fails asynchronously (ENOENT for the missing fallback
         // terminal); run() must lose the spawn/error race and report failure.
         return {

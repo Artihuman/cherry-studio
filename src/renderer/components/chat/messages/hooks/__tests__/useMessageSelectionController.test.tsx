@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { MessageListItem, MessageListSelectAllPagination } from '@renderer/components/chat/messages/types'
 import { toast } from '@renderer/services/toast'
-import { COMPOSER_CLIPBOARD_FRAGMENT_MIME } from '@renderer/utils/message/composerClipboard'
+import { COMPOSER_CLIPBOARD_FRAGMENT_MIME } from '@renderer/utils/message'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
 import { useMessageSelectionController } from '../useMessageSelectionController'

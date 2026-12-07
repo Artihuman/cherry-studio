@@ -14,7 +14,7 @@ import { FindBar, type FindBarRef, type FindBarState, INITIAL_FIND_BAR_STATE } f
 import { useCommandHandler } from '@renderer/hooks/command'
 import { useIsActiveTab } from '@renderer/hooks/tab'
 import { findRangesInScope, supportsCustomHighlights } from '@renderer/utils/contentSearch'
-import type { MessagePartRows } from '@renderer/utils/message/messagePartRows'
+import type { MessagePartRows } from '@renderer/utils/message'
 
 import type { MessageListItem } from '../types'
 import { computeMessageSearchMatches, type MessageSearchMatch, type MessageTextSearchMatch } from './messageSearch'

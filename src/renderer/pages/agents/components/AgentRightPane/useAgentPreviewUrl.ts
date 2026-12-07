@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 
 import { useToolResult } from '@renderer/hooks/useToolResult'
-import type { MessagePartRows } from '@renderer/utils/message/messagePartRows'
+import type { MessagePartRows } from '@renderer/utils/message'
 import type { CherryUIMessage } from '@shared/data/types/message'
 
 import {

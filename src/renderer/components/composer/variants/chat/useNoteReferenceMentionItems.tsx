@@ -9,7 +9,7 @@ import { useNotesSettings } from '@renderer/hooks/useNotesSettings'
 import { projectNotesTree, resolveNotesPath } from '@renderer/services/NotesService'
 import { flattenTreeToFiles } from '@renderer/services/NotesTreeService'
 import type { NotesTreeNode } from '@renderer/types/note'
-import type { ComposerAttachment } from '@renderer/utils/message/composerAttachment'
+import type { ComposerAttachment } from '@renderer/utils/message'
 
 import type { ComposerSuggestionItem } from '../../quickPanel'
 import { NOTES_TREE_OPTIONS, noteToComposerAttachment } from '../../tools/definitions/noteReference'

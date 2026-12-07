@@ -2,8 +2,7 @@ import { useCallback, useEffect, useMemo, useRef } from 'react'
 
 import { useSharedCacheValue } from '@renderer/data/hooks/useCache'
 import { ipcApi } from '@renderer/ipc'
-import type { ComposerAttachment } from '@renderer/utils/message/composerAttachment'
-import { readComposerFileTokenSourceIdFromTokenId } from '@renderer/utils/message/composerFileTokenSource'
+import { type ComposerAttachment, readComposerFileTokenSourceIdFromTokenId } from '@renderer/utils/message'
 import {
   COMPOSER_FOLLOWUPS_CACHE_KEY,
   type ComposerFollowupDraft,

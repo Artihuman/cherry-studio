@@ -1,8 +1,9 @@
-import { Activity, GitBranch, Globe } from 'lucide-react'
+import { Activity, GitBranch, Globe, Smartphone } from 'lucide-react'
 import type { PropsWithChildren } from 'react'
 import { createContext, lazy, Suspense, use, useCallback, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { AndroidEmulatorPane } from '@renderer/components/android'
 import type { TopicMessageFlowLiveState } from '@renderer/components/chat/flow'
 import { AssistantProfilePane, PROFILE_PANE_ID } from '@renderer/components/chat/panes/profile'
 import {
@@ -50,6 +51,7 @@ interface TopicRightPaneViewportCallbacks {
 }
 
 interface TopicRightPanelScope extends TopicRightPaneMeta {
+  androidTitle: string
   browserTitle: string
   branchTitle: string
   developerMode: boolean
@@ -153,6 +155,10 @@ function TopicBranchRightPanel({ active, scope }: RightPanelComponentProps<Topic
   )
 }
 
+function TopicAndroidRightPanel({ active }: RightPanelComponentProps<TopicRightPanelScope>) {
+  return <AndroidEmulatorPane active={active} toolbarActions={<RightPanelHeaderControls canMaximize />} />
+}
+
 function TopicBrowserRightPanel({ active, scope }: RightPanelComponentProps<TopicRightPanelScope>) {
   const actions = useRightPanelActions()
   if (!scope.topicId) return null
@@ -199,6 +205,7 @@ function TopicProfileRightPanel({ scope }: RightPanelComponentProps<TopicRightPa
 
 /** Stable capability declarations; catalog order is the fallback order. */
 const TRACE_PANE_ID = 'trace'
+const ANDROID_PANE_ID = 'android'
 const TOPIC_RESOURCE_PANE_CAPABILITY = createResourcePaneCapability<TopicRightPanelScope>()
 const TOPIC_TRACE_PANE_CAPABILITY = {
   component: TopicTraceRightPanel,
@@ -227,6 +234,17 @@ const TOPIC_RIGHT_PANEL_CAPABILITIES = [
       id: 'browser',
       instanceKey: `browser:${scope.topicId ?? 'unavailable'}`,
       title: scope.browserTitle,
+      readiness: scope.topicId ? 'ready' : 'unavailable',
+      headerMode: 'content',
+      canMaximize: true
+    })
+  },
+  {
+    component: TopicAndroidRightPanel,
+    resolve: (scope) => ({
+      id: ANDROID_PANE_ID,
+      instanceKey: `android:${scope.topicId ?? 'unavailable'}`,
+      title: scope.androidTitle,
       readiness: scope.topicId ? 'ready' : 'unavailable',
       headerMode: 'content',
       canMaximize: true
@@ -284,6 +302,7 @@ function TopicRightPaneProvider({
       traceId,
       resourcePane: resourcePane ?? null,
       developerMode: enableDeveloperMode,
+      androidTitle: t('settings.androidEmulator.title'),
       browserTitle: t('settings.browser.title'),
       branchTitle: t('chat.message.flow.title'),
       profileTitle: t('chat.profile_pane.title'),
@@ -331,7 +350,13 @@ function TopicRightPaneViewport({ onLocateMessage }: TopicRightPaneViewportCallb
   )
 }
 
-function TopicRightPaneShortcuts({ browserEnabled = true }: { browserEnabled?: boolean }) {
+function TopicRightPaneShortcuts({
+  browserEnabled = true,
+  androidEnabled = true
+}: {
+  browserEnabled?: boolean
+  androidEnabled?: boolean
+}) {
   const { t } = useTranslation()
   const [browserControlEnabled] = usePreference('app.browser.agent_control.enabled')
 
@@ -339,6 +364,13 @@ function TopicRightPaneShortcuts({ browserEnabled = true }: { browserEnabled?: b
     <>
       {browserEnabled && browserControlEnabled && (
         <RightPanelShortcut tab="browser" label={t('settings.browser.title')} icon={<Globe className="size-3.5" />} />
+      )}
+      {androidEnabled && (
+        <RightPanelShortcut
+          tab={ANDROID_PANE_ID}
+          label={t('settings.androidEmulator.title')}
+          icon={<Smartphone className="size-3.5" />}
+        />
       )}
       <RightPanelShortcut tab="branch" label={t('chat.message.flow.title')} icon={<GitBranch className="size-3.5" />} />
       <RightPanelShortcut tab={TRACE_PANE_ID} label={t('trace.label')} icon={<Activity className="size-3.5" />} />

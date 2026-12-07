@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ComposerPanelSymbol } from '@renderer/components/composer/quickPanel'
 import type { ComposerToolLauncher } from '@renderer/components/composer/toolLauncher'
 import type { NotesTreeNode } from '@renderer/types/note'
-import type { ComposerAttachment } from '@renderer/utils/message/composerAttachment'
+import type { ComposerAttachment } from '@renderer/utils/message'
 
 const mocks = vi.hoisted(() => ({
   directoryTreeCalls: [] as Array<{ path: string | undefined; options: unknown }>,

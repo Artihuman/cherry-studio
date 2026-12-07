@@ -1,8 +1,7 @@
 import { useMemo, useRef, useSyncExternalStore } from 'react'
 
 import { messageProjectionService } from '@renderer/services/aiTransport'
-import type { MessagePartRows } from '@renderer/utils/message/messagePartRows'
-import { messagePartsAt } from '@renderer/utils/message/messagePartRows'
+import { type MessagePartRows, messagePartsAt } from '@renderer/utils/message'
 import type { ProjectionTarget } from '@shared/ai/messageProjection'
 import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
 

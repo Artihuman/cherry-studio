@@ -193,8 +193,12 @@ export function useResourceCatalogController(
         const contextualPrompts = await dataApiService.get(bindingPath)
         const content = serializeAssistantForExport(assistant, contextualPrompts, groupName)
 
-        await window.api.file.save(`${assistant.name}.json`, new TextEncoder().encode(content), {
-          filters: [{ name: t('assistants.presets.import.file_filter'), extensions: ['json'] }]
+        await ipcApi.request('file.save', {
+          path: `${assistant.name}.json`,
+          content: new TextEncoder().encode(content),
+          options: {
+            filters: [{ name: t('assistants.presets.import.file_filter'), extensions: ['json'] }]
+          }
         })
       } catch (error) {
         toast.error(error instanceof Error ? error.message : t('library.export_assistant_failed'))
@@ -279,8 +283,12 @@ export function useResourceCatalogController(
           toast.error(t('library.import_dialog.error.file_too_large'))
           return
         }
-        const path = await window.api.file.save('assistants.json', bytes, {
-          filters: [{ name: t('assistants.presets.import.file_filter'), extensions: ['json'] }]
+        const path = await ipcApi.request('file.save', {
+          path: 'assistants.json',
+          content: bytes,
+          options: {
+            filters: [{ name: t('assistants.presets.import.file_filter'), extensions: ['json'] }]
+          }
         })
         if (assistantExportEpoch.current !== epoch || path === null) return
         handleAssistantExportOpenChange(false)

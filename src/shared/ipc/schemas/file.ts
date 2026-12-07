@@ -1,3 +1,4 @@
+import type { OpenDialogOptions, SaveDialogOptions } from 'electron'
 import * as z from 'zod'
 
 import {
@@ -10,9 +11,12 @@ import {
   FilePathHandleSchema,
   SafeNameSchema
 } from '@shared/data/types/file'
+import type { FileMetadata } from '@shared/data/types/legacyFile'
 import {
   AbsoluteFilePathSchema,
   Base64StringSchema,
+  type DirectoryEntry,
+  type DirectoryListOptions,
   FileVersionSchema,
   PhysicalFileMetadataSchema,
   SafeExtSchema,
@@ -98,8 +102,7 @@ const createInternalEntryBaseSchema = z.strictObject({ cleanupPolicy: CleanupPol
 // `UrlString`, `Base64String`), so the two can finally be collapsed onto one
 // source of truth; see the matching TODO there for what remains to check.
 //
-// Exported: the legacy single-create channel (`File_CreateInternalEntry`,
-// registered in FileManager) parses with this same schema — one source of truth.
+// Shared by the `file.create_internal_entry` route and its internal consumers.
 export const createInternalEntryInputSchema = z.discriminatedUnion('source', [
   createInternalEntryBaseSchema.extend({ source: z.literal('path'), path: AbsoluteFilePathSchema }),
   createInternalEntryBaseSchema.extend({ source: z.literal('url'), url: UrlStringSchema }),
@@ -217,6 +220,126 @@ export const fileRequestSchemas = {
       newName: SafeNameSchema
     }),
     output: z.boolean()
+  }),
+  'file.create_internal_entry': defineRoute({
+    input: createInternalEntryInputSchema,
+    output: FileEntrySchema
+  }),
+  'file.ensure_external_entry': defineRoute({
+    input: z.strictObject({
+      externalPath: AbsoluteFilePathSchema,
+      cleanupPolicy: CleanupPolicySchema
+    }),
+    output: FileEntrySchema
+  }),
+  'file.get_physical_path': defineRoute({
+    input: z.strictObject({ id: FileEntryIdSchema }),
+    output: AbsoluteFilePathSchema
+  }),
+  'file.run_sweep': defineRoute({
+    input: z.void(),
+    output: z.unknown()
+  }),
+  'file.select': defineRoute({
+    input: z.object({ options: z.custom<OpenDialogOptions>().optional() }),
+    output: z.custom<FileMetadata[] | null>()
+  }),
+  'file.open_dialog': defineRoute({
+    input: z.object({ options: z.custom<OpenDialogOptions>().optional() }),
+    output: z.custom<{ fileName: string; filePath: string; content?: Buffer; size: number } | null>()
+  }),
+  'file.save': defineRoute({
+    input: z.object({
+      path: z.string(),
+      content: z.custom<string | NodeJS.ArrayBufferView>(),
+      options: z.custom<SaveDialogOptions>().optional()
+    }),
+    output: z.string().nullable()
+  }),
+  'file.select_folder_dialog': defineRoute({
+    input: z.object({ options: z.custom<OpenDialogOptions>().optional() }),
+    output: z.string().nullable()
+  }),
+  'file.read_external': defineRoute({
+    input: z.object({ filePath: z.string(), detectEncoding: z.boolean().optional() }),
+    output: z.string()
+  }),
+  'file.delete_external_file': defineRoute({
+    input: z.object({ filePath: z.string() }),
+    output: z.void()
+  }),
+  'file.delete_external_dir': defineRoute({
+    input: z.object({ dirPath: z.string() }),
+    output: z.void()
+  }),
+  'file.move': defineRoute({
+    input: z.object({ path: z.string(), newPath: z.string() }),
+    output: z.void()
+  }),
+  'file.move_dir': defineRoute({
+    input: z.object({ dirPath: z.string(), newDirPath: z.string() }),
+    output: z.void()
+  }),
+  'file.rename_external': defineRoute({
+    input: z.object({ path: z.string(), newName: z.string() }),
+    output: z.void()
+  }),
+  'file.rename_dir': defineRoute({
+    input: z.object({ dirPath: z.string(), newName: z.string() }),
+    output: z.void()
+  }),
+  'file.get': defineRoute({
+    input: z.object({ filePath: z.string() }),
+    output: z.custom<FileMetadata | null>()
+  }),
+  'file.create_temp_file': defineRoute({
+    input: z.object({ fileName: z.string() }),
+    output: z.string()
+  }),
+  'file.mkdir': defineRoute({
+    input: z.object({ dirPath: z.string() }),
+    output: z.string()
+  }),
+  'file.write': defineRoute({
+    input: z.object({ filePath: z.string(), data: z.union([uint8ArraySchema, z.string()]) }),
+    output: z.void()
+  }),
+  'file.save_image': defineRoute({
+    input: z.object({ name: z.string(), data: z.string() }),
+    output: z.boolean()
+  }),
+  'file.binary_image': defineRoute({
+    input: z.object({ fileId: z.string() }),
+    output: z.custom<{ data: Buffer; mime: string }>()
+  }),
+  'file.list_directory': defineRoute({
+    input: z.object({ dirPath: z.string(), options: z.custom<DirectoryListOptions>().optional() }),
+    output: z.array(z.string())
+  }),
+  'file.list_directory_entries': defineRoute({
+    input: z.object({ dirPath: z.string(), options: z.custom<DirectoryListOptions>().optional() }),
+    output: z.custom<DirectoryEntry[]>()
+  }),
+  'file.check_file_name': defineRoute({
+    input: z.object({ dirPath: z.string(), fileName: z.string(), isFile: z.boolean() }),
+    output: z.object({ safeName: z.string(), exists: z.boolean() })
+  }),
+  'file.batch_upload_markdown': defineRoute({
+    input: z.object({ filePaths: z.array(z.string()), targetPath: z.string() }),
+    output: z.object({
+      fileCount: z.number(),
+      folderCount: z.number(),
+      skippedFiles: z.number(),
+      failedFiles: z.number()
+    })
+  }),
+  'file.fs.read': defineRoute({
+    input: z.object({ pathOrUrl: z.string(), encoding: z.custom<BufferEncoding>().optional() }),
+    output: z.custom<string | Uint8Array>()
+  }),
+  'file.fs.read_text': defineRoute({
+    input: z.object({ pathOrUrl: z.string() }),
+    output: z.string()
   })
 }
 

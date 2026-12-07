@@ -1,6 +1,6 @@
 import React from 'react'
 
-import type { Range } from '@renderer/utils/message/projectionRange'
+import type { Range } from '@renderer/utils/message'
 
 import type { Runs } from './livePartRanges'
 

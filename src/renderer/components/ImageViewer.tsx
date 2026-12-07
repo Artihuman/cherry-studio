@@ -13,6 +13,7 @@ import {
 } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
 import { CommandContextMenu, type CommandContextMenuExtraItem } from '@renderer/components/command'
+import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import { removeSpecialCharactersForFileName } from '@renderer/utils/file'
 import {
@@ -157,10 +158,14 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
         const name = getImageSaveName(item)
         const saved =
           extension && outputBlob.type !== 'image/png'
-            ? await window.api.file.save(`${name}.${extension}`, new Uint8Array(await outputBlob.arrayBuffer()), {
-                filters: [{ name: extension === 'jpg' ? 'JPEG' : extension.toUpperCase(), extensions: [extension] }]
+            ? await ipcApi.request('file.save', {
+                path: `${name}.${extension}`,
+                content: new Uint8Array(await outputBlob.arrayBuffer()),
+                options: {
+                  filters: [{ name: extension === 'jpg' ? 'JPEG' : extension.toUpperCase(), extensions: [extension] }]
+                }
               })
-            : await window.api.file.saveImage(name, await blobToDataUrl(outputBlob))
+            : await ipcApi.request('file.save_image', { name, data: await blobToDataUrl(outputBlob) })
         if (saved) {
           toast.success(t('common.saved'))
         }

@@ -100,7 +100,12 @@ describe('conversation link context menu', () => {
     const popup = vi
       .fn<(model: NativePopupMenuModel) => Promise<{ type: 'custom'; id: string }>>()
       .mockResolvedValue({ type: 'custom', id: 'link.copy' })
-    window.api.command = { ...window.api.command, showNativePopupMenu: popup }
+    vi.mocked(ipcApi.request).mockImplementation((async (route: string, input: { model?: NativePopupMenuModel }) => {
+      if (route === 'command.show_popup_menu') {
+        return popup(input.model as NativePopupMenuModel)
+      }
+      return undefined
+    }) as typeof ipcApi.request)
     renderContent('native')
     fireEvent.contextMenu(screen.getByText('Example website'))
     await waitFor(() => expect(popup).toHaveBeenCalledTimes(1))
@@ -127,7 +132,7 @@ describe('conversation link context menu', () => {
     'preserves both selection and URL actions on a selected link: %s',
     async (action) => {
       const quote = vi.fn().mockResolvedValue(undefined)
-      window.api.quoteToMainWindow = quote
+      vi.mocked(ipcApi.request).mockImplementation(quote as typeof ipcApi.request)
       renderContent()
       const linkText = screen.getByText('Example website')
       const range = document.createRange()
@@ -137,7 +142,7 @@ describe('conversation link context menu', () => {
       expect(screen.getByRole('menuitem', { name: 'notes.save' })).toBeInTheDocument()
       fireEvent.click(screen.getByRole('menuitem', { name: action }))
       if (action === 'chat.message.quote') {
-        await waitFor(() => expect(quote).toHaveBeenCalledWith('Example website'))
+        await waitFor(() => expect(quote).toHaveBeenCalledWith('window.main.quote', { text: 'Example website' }))
       } else {
         await waitFor(() =>
           expect(navigator.clipboard.writeText).toHaveBeenCalledWith(

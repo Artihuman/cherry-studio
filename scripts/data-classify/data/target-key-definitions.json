@@ -111,6 +111,34 @@
       "description": "Custom HTTP(S) start page for standalone browser tabs"
     },
     {
+      "targetKey": "app.android.agent_control.enabled",
+      "type": "boolean",
+      "defaultValue": false,
+      "status": "classified",
+      "description": "Allow Chat and Agents to control connected Android emulators or devices"
+    },
+    {
+      "targetKey": "app.android.sdk_path",
+      "type": "string",
+      "defaultValue": "",
+      "status": "classified",
+      "description": "Custom Android SDK directory path"
+    },
+    {
+      "targetKey": "app.android.adb_path",
+      "type": "string",
+      "defaultValue": "",
+      "status": "classified",
+      "description": "Custom ADB executable path"
+    },
+    {
+      "targetKey": "app.android.remote_endpoints",
+      "type": "PreferenceTypes.AndroidRemoteEndpoint[]",
+      "defaultValue": [],
+      "status": "classified",
+      "description": "Saved remote ADB endpoints (host:port) for Android emulators or containers"
+    },
+    {
       "targetKey": "app.fetch.allow_private_network",
       "type": "boolean",
       "defaultValue": true,

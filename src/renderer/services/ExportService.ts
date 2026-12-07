@@ -31,16 +31,16 @@ import {
   captureScrollableAsDataUrl as captureScrollableAsDataUrlUtil
 } from '@renderer/utils/image'
 import { convertLatexMathToDollars, markdownToPlainText } from '@renderer/utils/markdown'
-import { stripCitationMarkers } from '@renderer/utils/message/citations'
-import { getComposerTextFromMessage } from '@renderer/utils/message/composerTokens'
 import {
+  stripCitationMarkers,
+  getComposerTextFromMessage,
   getCitationContent,
   getMainTextContent,
   getNamingTextContent,
   getThinkingContent,
-  getToolCitationExport
-} from '@renderer/utils/message/find'
-import { getTopicMessages } from '@renderer/utils/message/getTopicMessages'
+  getToolCitationExport,
+  getTopicMessages
+} from '@renderer/utils/message'
 import type { ContentHash } from '@shared/data/types/file'
 import type { OutputFor } from '@shared/ipc/types'
 import { AbsoluteFilePathSchema, type FileVersion } from '@shared/types/file'
@@ -506,7 +506,7 @@ export const exportMarkdownContentAsFile = async (title: string, markdown: strin
   if (!markdownExportPath) {
     try {
       const fileName = getMarkdownExportFilename(title)
-      const result = await window.api.file.save(fileName, markdown)
+      const result = await ipcApi.request('file.save', { path: fileName, content: markdown })
       if (result) {
         toast.success(i18n.t('message.success.markdown.export.specified'))
       }
@@ -520,7 +520,7 @@ export const exportMarkdownContentAsFile = async (title: string, markdown: strin
     try {
       const timestamp = dayjs().format('YYYY-MM-DD-HH-mm-ss')
       const fileName = getMarkdownExportFilename(title, timestamp)
-      await window.api.file.write(markdownExportPath + '/' + fileName, markdown)
+      await ipcApi.request('file.write', { filePath: markdownExportPath + '/' + fileName, data: markdown })
       toast.success(i18n.t('message.success.markdown.export.preconf'))
     } catch (error: any) {
       toast.error(i18n.t('message.error.markdown.export.preconf'))
@@ -687,7 +687,7 @@ export const exportTopicAsMarkdown = async (
         chooseImageMode
       )
       if (!built) return
-      const result = await window.api.file.save(fileName, built.markdown)
+      const result = await ipcApi.request('file.save', { path: fileName, content: built.markdown })
       if (result) {
         await exportImageAssets(result, built.markdown, built.pendingWrites)
         toast.success(i18n.t('message.success.markdown.export.specified'))
@@ -710,7 +710,7 @@ export const exportTopicAsMarkdown = async (
       )
       if (!built) return
       const mdPath = markdownExportPath + '/' + fileName
-      await window.api.file.write(mdPath, built.markdown)
+      await ipcApi.request('file.write', { filePath: mdPath, data: built.markdown })
       await exportImageAssets(mdPath, built.markdown, built.pendingWrites)
       toast.success(i18n.t('message.success.markdown.export.preconf'))
     } catch (error: any) {
@@ -760,9 +760,9 @@ export const exportMessagesAsMarkdown = async (
 
     const filePath = markdownExportPath
       ? markdownExportPath + '/' + fileName
-      : await window.api.file.save(fileName, built.markdown)
+      : await ipcApi.request('file.save', { path: fileName, content: built.markdown })
     if (!filePath) return false
-    if (markdownExportPath) await window.api.file.write(filePath, built.markdown)
+    if (markdownExportPath) await ipcApi.request('file.write', { filePath, data: built.markdown })
     await exportImageAssets(filePath, built.markdown, built.pendingWrites)
     toast.success(
       i18n.t(
@@ -1573,7 +1573,7 @@ export const exportTopicToNotes = async (topic: Topic, folderPath: string): Prom
 const exportNoteAsMarkdown = async (noteName: string, content: string): Promise<void> => {
   const markdown = `# ${noteName}\n\n${content}`
   const fileName = getMarkdownExportFilename(noteName)
-  const result = await window.api.file.save(fileName, markdown)
+  const result = await ipcApi.request('file.save', { path: fileName, content: markdown })
   if (result) {
     toast.success(i18n.t('message.success.markdown.export.specified'))
   }
@@ -1625,7 +1625,7 @@ const exportNoteAsImageFile = async (noteName: string, noteId: string): Promise<
   const dataUrl = await exportService.captureScrollableAsDataUrl(scrollableRef)
   if (dataUrl) {
     const fileName = removeSpecialCharactersForFileName(noteName)
-    await window.api.file.saveImage(fileName, dataUrl)
+    await ipcApi.request('file.save_image', { name: fileName, data: dataUrl })
   }
 }
 
@@ -1636,7 +1636,7 @@ interface NoteExportOptions {
 
 export const exportNote = async ({ node, platform }: NoteExportOptions): Promise<void> => {
   try {
-    const content = await window.api.file.readExternal(node.externalPath)
+    const content = await ipcApi.request('file.read_external', { filePath: node.externalPath })
 
     switch (platform) {
       case 'copyImage':

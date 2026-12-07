@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { ComposerSurfaceProps } from '@renderer/components/composer/ComposerSurface'
-import type { ComposerAttachment } from '@renderer/utils/message/composerAttachment'
+import type { ComposerAttachment } from '@renderer/utils/message'
 import type { FileEntry } from '@shared/data/types/file'
 import { type AbsoluteFilePath, FILE_TYPE } from '@shared/types/file'
 

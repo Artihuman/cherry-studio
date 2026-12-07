@@ -43,9 +43,14 @@ describe('painting template catalog', () => {
     Object.assign(window, {
       api: {
         ...window.api,
-        fs: {
-          ...window.api.fs,
-          read: paintingTemplateCatalogMocks.read
+        ipcApi: {
+          ...window.api?.ipcApi,
+          request: async (route: string, input: { pathOrUrl: string; encoding?: string }) => {
+            if (route === 'file.fs.read') {
+              return { ok: true, data: await paintingTemplateCatalogMocks.read(input.pathOrUrl, input.encoding) }
+            }
+            return { ok: true, data: undefined }
+          }
         }
       }
     })

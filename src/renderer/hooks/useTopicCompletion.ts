@@ -2,7 +2,7 @@ import { useEffect, useEffectEvent, useMemo } from 'react'
 
 import { messageProjectionService } from '@renderer/services/aiTransport'
 import type { ExecutionFinishEvent } from '@renderer/types/message'
-import { projectedReplies } from '@renderer/utils/message/projectedReplies'
+import { projectedReplies } from '@renderer/utils/message'
 import type { ActiveExecution } from '@shared/ai/transport'
 
 export function useTopicCompletion(

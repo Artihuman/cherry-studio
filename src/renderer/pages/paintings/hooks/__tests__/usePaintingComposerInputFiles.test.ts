@@ -3,11 +3,30 @@ import { useState } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { toast } from '@renderer/services/toast'
-import type { ComposerAttachment } from '@renderer/utils/message/composerAttachment'
+import type { ComposerAttachment } from '@renderer/utils/message'
 import type { FileEntry } from '@shared/data/types/file'
 import type { AbsoluteFilePath } from '@shared/types/file'
 
 import { type InputCapability, usePaintingComposerInputFiles } from '../usePaintingComposerInputFiles'
+
+const { mockGetPhysicalPath, mockCreateInternalEntry } = vi.hoisted(() => ({
+  mockGetPhysicalPath: vi.fn(),
+  mockCreateInternalEntry: vi.fn()
+}))
+
+vi.mock('@renderer/ipc', () => ({
+  ipcApi: {
+    request: (route: string, payload: unknown) => {
+      if (route === 'file.get_physical_path') {
+        return mockGetPhysicalPath(payload)
+      }
+      if (route === 'file.create_internal_entry') {
+        return mockCreateInternalEntry(payload)
+      }
+      throw new Error(`Unexpected IPC route: ${route}`)
+    }
+  }
+}))
 
 const makeEntry = (id: string, ext = 'png'): FileEntry =>
   ({ id, name: `${id}.${ext}`, ext, size: 100, origin: 'internal' }) as unknown as FileEntry
@@ -24,14 +43,12 @@ const makeAttachment = (sourceId: string, path: string): ComposerAttachment => (
 
 describe('usePaintingComposerInputFiles', () => {
   beforeEach(() => {
-    const getPhysicalPath = vi.fn(async (params: { id: string }) => `/p/${params.id}.png` as AbsoluteFilePath)
-    const createInternalEntry = vi.fn(async (params: { path: AbsoluteFilePath }) =>
+    mockGetPhysicalPath.mockReset()
+    mockGetPhysicalPath.mockImplementation(async (params: { id: string }) => `/p/${params.id}.png` as AbsoluteFilePath)
+    mockCreateInternalEntry.mockReset()
+    mockCreateInternalEntry.mockImplementation(async (params: { path: AbsoluteFilePath }) =>
       makeEntry(params.path.includes('new') ? 'fe-new' : 'fe-x')
     )
-    window.api = {
-      ...window.api,
-      file: { ...window.api.file, getPhysicalPath, createInternalEntry }
-    } as typeof window.api
   })
 
   it('seeds composer attachments from existing input files', async () => {
@@ -106,7 +123,7 @@ describe('usePaintingComposerInputFiles', () => {
     expect(out.complete).toBe(true)
     expect(out.entries).toHaveLength(1)
     expect(out.entries[0].id).toBe('fe-new')
-    expect(window.api.file.createInternalEntry).toHaveBeenCalledWith({
+    expect(mockCreateInternalEntry).toHaveBeenCalledWith({
       source: 'path',
       path: '/tmp/new.png',
       cleanupPolicy: 'delete_when_unreferenced'
@@ -130,8 +147,8 @@ describe('usePaintingComposerInputFiles', () => {
     })
 
   it('reuses seeded entries and carries a seed-failed one to the tail', async () => {
-    ;(window.api.file.getPhysicalPath as ReturnType<typeof vi.fn<(...args: any[]) => any>>).mockImplementation(
-      async ({ id }: { id: string }) => (id === 'fe-bad' ? Promise.reject(new Error('unresolvable')) : `/p/${id}.png`)
+    mockGetPhysicalPath.mockImplementation(async ({ id }: { id: string }) =>
+      id === 'fe-bad' ? Promise.reject(new Error('unresolvable')) : `/p/${id}.png`
     )
 
     // fe-bad fails to seed (no chip) but survives; fe-ok seeds and materializes from cache.
@@ -145,7 +162,7 @@ describe('usePaintingComposerInputFiles', () => {
     expect(out.complete).toBe(true)
     expect(out.entries.map((entry) => entry.id)).toEqual(['fe-ok', 'fe-bad'])
     // fe-ok came from the seed cache — no re-import.
-    expect(window.api.file.createInternalEntry).not.toHaveBeenCalled()
+    expect(mockCreateInternalEntry).not.toHaveBeenCalled()
   })
 
   it('re-imports a cached entry that was reclaimed since it was cached', async () => {
@@ -155,20 +172,14 @@ describe('usePaintingComposerInputFiles', () => {
     // would keep handing out the dead id, which PaintingService silently drops from
     // the refs: the chip stays visible while its image vanishes from the request.
     const seeded = makeEntry('fe-gone')
-    ;(window.api.file.getPhysicalPath as ReturnType<typeof vi.fn<(...args: any[]) => any>>).mockResolvedValue(
-      '/p/fe-gone.png'
-    )
+    mockGetPhysicalPath.mockResolvedValue('/p/fe-gone.png')
 
     const { result } = renderStatefulHarness('p-reclaimed', [seeded])
     await waitFor(() => expect(result.current.files).toHaveLength(1))
 
     // The entry is reclaimed between seeding and the send: the probe now rejects.
-    ;(window.api.file.getPhysicalPath as ReturnType<typeof vi.fn<(...args: any[]) => any>>).mockRejectedValue(
-      new Error('not found')
-    )
-    ;(window.api.file.createInternalEntry as ReturnType<typeof vi.fn<(...args: any[]) => any>>).mockResolvedValue(
-      makeEntry('fe-fresh')
-    )
+    mockGetPhysicalPath.mockRejectedValue(new Error('not found'))
+    mockCreateInternalEntry.mockResolvedValue(makeEntry('fe-fresh'))
 
     let out = { entries: [] as FileEntry[], complete: false }
     await act(async () => {
@@ -178,18 +189,16 @@ describe('usePaintingComposerInputFiles', () => {
     // Re-imported from the attachment path rather than handed the dead id.
     expect(out.complete).toBe(true)
     expect(out.entries.map((entry) => entry.id)).toEqual(['fe-fresh'])
-    expect(window.api.file.createInternalEntry).toHaveBeenCalledTimes(1)
+    expect(mockCreateInternalEntry).toHaveBeenCalledTimes(1)
   })
 
   it('carries every input through when all seeds fail to resolve their path', async () => {
-    ;(window.api.file.getPhysicalPath as ReturnType<typeof vi.fn<(...args: any[]) => any>>).mockRejectedValue(
-      new Error('blob missing')
-    )
+    mockGetPhysicalPath.mockRejectedValue(new Error('blob missing'))
 
     const { result } = renderStatefulHarness('p-fail', [makeEntry('fe-1'), makeEntry('fe-2')])
 
     // Both fail to seed → no chips, but both are preserved.
-    await waitFor(() => expect(window.api.file.getPhysicalPath).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(mockGetPhysicalPath).toHaveBeenCalledTimes(2))
     await act(async () => {
       await Promise.resolve()
     })
@@ -201,13 +210,12 @@ describe('usePaintingComposerInputFiles', () => {
     // A transient read error never shrinks the input list handed to generation.
     expect(out.complete).toBe(true)
     expect(out.entries.map((entry) => entry.id)).toEqual(['fe-1', 'fe-2'])
-    expect(window.api.file.createInternalEntry).not.toHaveBeenCalled()
+    expect(mockCreateInternalEntry).not.toHaveBeenCalled()
   })
 
   it('drops the chip and notifies when an attachment fails to materialize', async () => {
-    ;(window.api.file.createInternalEntry as ReturnType<typeof vi.fn<(...args: any[]) => any>>).mockImplementation(
-      async ({ path }: { path: string }) =>
-        path.includes('bad') ? Promise.reject(new Error('promote failed')) : makeEntry('fe-ok')
+    mockCreateInternalEntry.mockImplementation(async ({ path }: { path: string }) =>
+      path.includes('bad') ? Promise.reject(new Error('promote failed')) : makeEntry('fe-ok')
     )
     const setFiles = vi.fn()
 
@@ -363,10 +371,7 @@ describe('usePaintingComposerInputFiles', () => {
     const pending = new Promise<AbsoluteFilePath>((resolve) => {
       release = () => resolve('/p/fe-race.png' as AbsoluteFilePath)
     })
-    window.api = {
-      ...window.api,
-      file: { ...window.api.file, getPhysicalPath: vi.fn(() => pending) }
-    }
+    mockGetPhysicalPath.mockImplementation(() => pending)
     return release
   }
 

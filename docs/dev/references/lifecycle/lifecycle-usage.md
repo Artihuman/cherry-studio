@@ -143,23 +143,23 @@ Resolve a conditional service only after lifecycle ordering guarantees it is ini
 
 ## IPC Handler Management
 
-New business command IPC belongs in [IpcApi](../ipc/README.md): add a shared schema and a thin handler instead of registering a channel on the service. The helpers below remain for infrastructure subsystems and legacy channels that have not migrated. In those cases, use BaseService's tracking instead of a bare `ipcMain.handle/on` so handlers are removed on stop, restart, or destroy.
+New business command IPC belongs in [IpcApi](../ipc/README.md): add a shared schema and a thin handler instead of registering a channel on the service.
+
+Infrastructure subsystems and webview-guest channels are the exception — they register natively (`ipcMain.handle` / `ipcMain.on`) and must wrap the removal in `this.registerDisposable(() => ipcMain.removeHandler/removeListener(...))`, so handlers are removed on stop, restart, or destroy. Every such channel also carries its own gate: `validateSender` (`src/main/core/security/validateSender.ts`) for app-renderer channels, guest identity for webview channels. BaseService no longer provides IPC registration helpers.
 
 ### API
 
 | Method | Wraps | Auto-cleanup via | Returns |
 |--------|-------|------------------|---------|
-| `this.ipcHandle(channel, listener)` | `ipcMain.handle()` | `ipcMain.removeHandler()` | `Disposable` |
-| `this.ipcOn(channel, listener)` | `ipcMain.on()` | `ipcMain.removeListener()` | `Disposable` |
 | `this.registerInterval(callback, intervalMs)` | `setInterval()` + `unref()` | `clearInterval()` | `Disposable` |
 
-> Neither helper validates the sender: the sugar is deprecated (see the [IpcApi migration guide](../ipc/ipc-migration-guide.md)) and channels migrating to IpcApi get its `validateSender` gate instead. A channel that stays on the sugar and needs source trust must call `validateSender` (`src/main/core/security/validateSender.ts`) explicitly in its handler, as PreferenceService/CacheService do.
+> Native IPC registration does not validate the sender: an app-renderer channel must call `validateSender` explicitly in its handler, as PreferenceService/CacheService/PythonService do.
 
 > `ipcOnce()` is intentionally not provided — once-listeners fire once and auto-remove, so they do not need lifecycle tracking.
 
 > `registerTimeout()` is intentionally not provided — single-shot timers fire once and auto-clear, so they do not need lifecycle tracking.
 
-### Legacy-channel convention
+### Native-channel convention
 
 Extract all IPC registrations into a **`private registerIpcHandlers()`** method and call it from `onInit()` (or `onReady()`). This keeps the lifecycle hook focused on orchestration and makes the IPC surface easy to locate and review.
 
@@ -172,7 +172,11 @@ export class StorageMonitorService extends BaseService {
   }
 
   private registerIpcHandlers() {
-    this.ipcHandle(IpcChannel.StorageMonitor_GetHealth, () => this.health)
+    ipcMain.handle(IpcChannel.StorageMonitor_GetHealth, (event) => {
+      assertTrustedSender(event, IpcChannel.StorageMonitor_GetHealth)
+      return this.health
+    })
+    this.registerDisposable(() => ipcMain.removeHandler(IpcChannel.StorageMonitor_GetHealth))
   }
 
   protected async onStop() {
@@ -187,7 +191,7 @@ export class StorageMonitorService extends BaseService {
 ### Cleanup Guarantees
 
 1. **On stop**: All tracked handlers are removed **after** `onStop()` returns, so the service can still use IPC during its own shutdown if needed.
-2. **On stop failure**: If `onStop()` throws, IPC cleanup still executes (via try/finally).
+2. **On stop failure**: If `onStop()` throws, cleanup still executes (via try/finally).
 3. **On destroy**: Safety-net cleanup runs in `_doDestroy()` for edge cases where a service is destroyed without being stopped first (e.g., init failure).
 4. **On restart**: Disposables array is reset after cleanup, so `onInit()` can re-register handlers cleanly.
 5. **Backward compatible**: Safe to mix with manual `ipcMain.removeHandler()` in `onStop()` — double-remove is a no-op.
@@ -195,7 +199,7 @@ export class StorageMonitorService extends BaseService {
 
 ### Phase Behavior
 
-`this.ipcHandle()` and `this.ipcOn()` work in any phase (`BeforeReady`, `WhenReady`, `Background`). The helpers are thin wrappers around `ipcMain` — the phase system controls *when* `onInit()` runs (and thus when handlers get registered), not whether the registration API is available.
+Native `ipcMain` registration works in any phase (`BeforeReady`, `WhenReady`, `Background`). The phase system controls *when* `onInit()` runs (and thus when handlers get registered), not whether the registration API is available.
 
 ## Recurring Timers
 
@@ -323,7 +327,7 @@ export class MainWindowService extends BaseService {
 }
 ```
 
-**Authoring rule:** do not `registerDisposable()` a field-owned Emitter. Dispose it in `onDestroy()`, not `onStop()`, so runtime `stop()` → `start()` does not leave the service with a permanently disposed emitter. Oxlint rejects `registerDisposable(new Emitter(...))` under `src/`.
+**Authoring rule:** do not `registerDisposable()` a field-owned Emitter. Dispose it in `onDestroy()`, not `onStop()`, so runtime `stop()` → `start()` does not leave the service with a permanently disposed emitter. ESLint rejects `registerDisposable(new Emitter(...))` under `src/`.
 
 ### Consumer Pattern
 

@@ -2,8 +2,15 @@ import { useMemo, useSyncExternalStore } from 'react'
 
 import { useAgentSessionStreamTopic } from '@renderer/hooks/agent/useAgentSessionStreamTopic'
 import { messageProjectionService } from '@renderer/services/aiTransport'
-import { PartOverrides, type MessagePartRows } from '@renderer/utils/message/messagePartRows'
-import { collect, concat, foldLayout, single, type Range } from '@renderer/utils/message/projectionRange'
+import {
+  collect,
+  concat,
+  foldLayout,
+  type MessagePartRows,
+  PartOverrides,
+  type Range,
+  single
+} from '@renderer/utils/message'
 import type { ProjectionTarget } from '@shared/ai/messageProjection'
 import type { CherryMessagePart } from '@shared/data/types/message'
 

@@ -264,12 +264,18 @@ describe('MCP JSON export', () => {
     vi.clearAllMocks()
     mocks.servers = []
     mocks.ipcRequest.mockResolvedValue([])
-    Object.assign(window.api.file, { save: vi.fn() })
   })
 
   it('disables export for builtins only and exports the complete list when search hides every row', async () => {
     const user = userEvent.setup()
-    const save = vi.spyOn(window.api.file, 'save').mockResolvedValue(null)
+    const saveCalls: Array<{ path: string; content: string | Uint8Array }> = []
+    mocks.ipcRequest.mockImplementation(async (route: string, input?: unknown) => {
+      if (route === 'file.save') {
+        saveCalls.push(input as { path: string; content: string | Uint8Array })
+        return null
+      }
+      return []
+    })
     mocks.servers = [{ id: 'builtin', name: '@cherry/filesystem', type: 'stdio', isActive: true }]
     const view = render(<McpServersList />)
     await user.click(screen.getByRole('button', { name: 'Add' }))
@@ -283,11 +289,11 @@ describe('MCP JSON export', () => {
     await user.click(screen.getByRole('button', { name: 'Add' }))
     expect(screen.getByRole('menuitem', { name: 'Export as JSON' })).not.toHaveAttribute('aria-disabled', 'true')
     await user.click(screen.getByRole('menuitem', { name: 'Export as JSON' }))
-    await waitFor(() => expect(save).toHaveBeenCalledOnce())
-    expect(save.mock.calls[0][0]).toBe('mcp-servers.json')
-    expect(ArrayBuffer.isView(save.mock.calls[0][1])).toBe(true)
-    expect(Object.prototype.toString.call(save.mock.calls[0][1])).toBe('[object Uint8Array]')
-    expect(JSON.parse(new TextDecoder().decode(save.mock.calls[0][1] as Uint8Array))).toEqual({
+    await waitFor(() => expect(saveCalls).toHaveLength(1))
+    expect(saveCalls[0].path).toBe('mcp-servers.json')
+    expect(ArrayBuffer.isView(saveCalls[0].content)).toBe(true)
+    expect(Object.prototype.toString.call(saveCalls[0].content)).toBe('[object Uint8Array]')
+    expect(JSON.parse(new TextDecoder().decode(saveCalls[0].content as Uint8Array))).toEqual({
       mcpServers: { 'User server': { name: 'User server', type: 'stdio', command: 'node' } }
     })
     expect(toast.success).not.toHaveBeenCalled()
@@ -297,11 +303,16 @@ describe('MCP JSON export', () => {
   it('exports servers that share a name and disables a second export while Save is pending', async () => {
     const user = userEvent.setup()
     let resolve!: (path: string | null) => void
-    const save = vi.spyOn(window.api.file, 'save').mockReturnValue(
-      new Promise((done) => {
-        resolve = done
-      })
-    )
+    const saveCalls: Array<{ path: string; content: string | Uint8Array }> = []
+    mocks.ipcRequest.mockImplementation((route: string, input?: unknown) => {
+      if (route === 'file.save') {
+        saveCalls.push(input as { path: string; content: string | Uint8Array })
+        return new Promise<string | null>((done) => {
+          resolve = done
+        })
+      }
+      return Promise.resolve([])
+    })
     mocks.servers = [
       { id: 'a', name: 'same', isActive: false },
       { id: 'b', name: 'same', isActive: true }
@@ -309,8 +320,8 @@ describe('MCP JSON export', () => {
     render(<McpServersList />)
     await user.click(screen.getByRole('button', { name: 'Add' }))
     await user.click(screen.getByRole('menuitem', { name: 'Export as JSON' }))
-    expect(save).toHaveBeenCalledOnce()
-    expect(Object.keys(JSON.parse(new TextDecoder().decode(save.mock.calls[0][1] as Uint8Array)).mcpServers)).toEqual([
+    expect(saveCalls).toHaveLength(1)
+    expect(Object.keys(JSON.parse(new TextDecoder().decode(saveCalls[0].content as Uint8Array)).mcpServers)).toEqual([
       'same',
       'same-2'
     ])

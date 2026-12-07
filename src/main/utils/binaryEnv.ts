@@ -85,9 +85,23 @@ export function getBinarySearchDirs(): string[] {
 }
 
 /**
+ * Temp directory every Cherry-spawned tool must use. Left to the user's `%TEMP%`,
+ * mise/uv/pip unpack downloads and build sdists on the system drive even when the
+ * install itself lives elsewhere — the whole point of a data root is defeated by
+ * a 2 GB package unpacking into `C:\Users\…\AppData\Local\Temp`.
+ *
+ * `application.getPath('app.temp')` already follows the data root, because
+ * Electron's `temp` is redirected before the registry is built.
+ */
+export function getManagedTempEnv(): Record<string, string> {
+  const dir = application.getPath('app.temp')
+  return { TEMP: dir, TMP: dir, TMPDIR: dir }
+}
+
+/**
  * Env injected into every process that *runs* a managed binary (the CLIs, the
- * mise shims, ripgrep, …). Carries only `MISE_*` so the shims resolve against
- * Cherry's isolated mise data dir.
+ * mise shims, ripgrep, …). Carries `MISE_*` so the shims resolve against
+ * Cherry's isolated mise data dir, plus the managed temp dir.
  *
  * Deliberately does NOT relocate `HOME`/`XDG_*`: the tools we launch
  * (claude/codex/gemini/qwen, the OpenClaw gateway) must read the user's real
@@ -109,7 +123,8 @@ export function getBinaryExecutionEnv(): Record<string, string> {
     MISE_CARGO_HOME: application.getPath('feature.binary.data.isolated.cargo'),
     MISE_YES: '1',
     MISE_NO_ANALYTICS: '1',
-    MISE_EXPERIMENTAL: '1'
+    MISE_EXPERIMENTAL: '1',
+    ...getManagedTempEnv()
   }
 }
 

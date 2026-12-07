@@ -1,6 +1,8 @@
 import dayjs from 'dayjs'
 import { t } from 'i18next'
 
+import { ipcApi } from '@renderer/ipc'
+
 /**
  * Export table data to an Excel file.
  * @param data Two-dimensional array containing the table data.
@@ -36,8 +38,12 @@ export async function exportTableToExcel(data: string[][]): Promise<boolean> {
   const fileName = `table_${dayjs().format('YYYY-MM-DD_HHmmss')}.xlsx`
 
   // Open the Save As dialog so the user can change the default filename.
-  const savedPath = await window.api.file.save(fileName, uint8Array, {
-    filters: [{ name: t('common.export.excel'), extensions: ['xlsx'] }]
+  const savedPath = await ipcApi.request('file.save', {
+    path: fileName,
+    content: uint8Array,
+    options: {
+      filters: [{ name: t('common.export.excel'), extensions: ['xlsx'] }]
+    }
   })
 
   return Boolean(savedPath)

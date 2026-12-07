@@ -353,4 +353,67 @@ describe('FileEditService persistence contract', () => {
     await writeFile(resource.path, Buffer.alloc(8 * 1024 * 1024 + 1))
     await expect(service.read(owner, resource.editId)).rejects.toMatchObject({ code: fileErrorCodes.EDIT_UNSUPPORTED })
   })
+
+  it('rejects an invalid canvas document before it reaches the disk', async () => {
+    const target = AbsoluteFilePathSchema.parse(path.join(root, 'broken.canvas.json'))
+    await writeFile(target, 'base')
+    const { resource, snapshot } = await open({ kind: 'path', path: target })
+
+    const error = await service
+      .write(owner, {
+        editId: resource.editId,
+        expected: snapshot.baseline,
+        data: bytes('{ not json')
+      })
+      .catch((thrown) => thrown)
+
+    expect(error).toMatchObject({ code: 'CANVAS_INVALID_DOCUMENT' })
+    expect(error.message).toContain('not valid JSON')
+    // The rejected bytes never reached the file.
+    expect(await readFile(target, 'utf8')).toBe('base')
+  })
+
+  it('rejects a canvas document whose shape is invalid before it reaches the disk', async () => {
+    const target = AbsoluteFilePathSchema.parse(path.join(root, 'duplicate.canvas.json'))
+    await writeFile(target, 'base')
+    const { resource, snapshot } = await open({ kind: 'path', path: target })
+    const invalid = JSON.stringify({
+      kind: 'cherry-canvas',
+      schemaVersion: 1,
+      revision: 0,
+      width: 1200,
+      height: 800,
+      items: [
+        { id: 'a', type: 'rectangle', x: 0, y: 0, width: 10, height: 10 },
+        { id: 'a', type: 'rectangle', x: 0, y: 0, width: 10, height: 10 }
+      ]
+    })
+
+    const error = await service
+      .write(owner, {
+        editId: resource.editId,
+        expected: snapshot.baseline,
+        data: bytes(invalid)
+      })
+      .catch((thrown) => thrown)
+
+    expect(error).toMatchObject({ code: 'CANVAS_INVALID_DOCUMENT' })
+    expect(error.message).toContain('Canvas item id must be unique')
+    expect(await readFile(target, 'utf8')).toBe('base')
+  })
+
+  it('still writes ordinary files that are not canvas documents', async () => {
+    const target = AbsoluteFilePathSchema.parse(path.join(root, 'note.md'))
+    await writeFile(target, 'base')
+    const { resource, snapshot } = await open({ kind: 'path', path: target })
+
+    await expect(
+      service.write(owner, {
+        editId: resource.editId,
+        expected: snapshot.baseline,
+        data: bytes('not a canvas document')
+      })
+    ).resolves.toMatchObject({ metadataRecoveryPending: false })
+    expect(await readFile(target, 'utf8')).toBe('not a canvas document')
+  })
 })

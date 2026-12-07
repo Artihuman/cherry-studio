@@ -1,5 +1,4 @@
-import { ArrowLeft, Bot, FolderOpen, GitBranch, Waypoints } from 'lucide-react'
-import { Globe } from 'lucide-react'
+import { ArrowLeft, Bot, FolderOpen, GitBranch, Globe, Shapes, Smartphone, Waypoints } from 'lucide-react'
 import type { ReactNode } from 'react'
 import {
   createContext,
@@ -33,6 +32,7 @@ import {
   Tooltip
 } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
+import { AndroidEmulatorPane } from '@renderer/components/android'
 import { AgentContextUsageSummary } from '@renderer/components/chat/agent/AgentContextUsageSummary'
 import { KeyedMessageActivityStore } from '@renderer/components/chat/messages/hooks/useMessageActivityState'
 import MessageList from '@renderer/components/chat/messages/MessageList'
@@ -46,6 +46,7 @@ import {
   resolveArtifactPaneFileSelection
 } from '@renderer/components/chat/panes/ArtifactPane'
 import { getPathBasename } from '@renderer/components/chat/panes/artifactPanePath'
+import { isCanvasFilePath } from '@renderer/components/chat/panes/CanvasEditor/canvasDocument'
 import { AgentProfilePane, PROFILE_PANE_ID } from '@renderer/components/chat/panes/profile'
 import {
   createResourcePaneCapability,
@@ -101,7 +102,7 @@ import { type Topic, TopicType } from '@renderer/types/topic'
 import { buildAgentFileWorkspaceKey } from '@renderer/utils/agentSession'
 import { expandHomeRelativePath } from '@renderer/utils/filePath'
 import { getFilePreviewExtension } from '@renderer/utils/filePreview'
-import { type MessagePartRows, messagePartEntries } from '@renderer/utils/message/messagePartRows'
+import { type MessagePartRows, messagePartEntries } from '@renderer/utils/message'
 import { openFileTarget } from '@renderer/utils/openFileTarget'
 import { cn } from '@renderer/utils/style'
 import type { AgentSessionBackgroundTasks } from '@shared/ai/agentSessionBackgroundTasks'
@@ -300,6 +301,7 @@ interface AgentRightPaneActions {
 }
 
 interface AgentRightPanelScope {
+  androidTitle: string
   browserTitle: string
   developerMode: boolean
   filePreviewSelection: ArtifactPaneFileSelection | null
@@ -414,8 +416,11 @@ function AgentRightPaneActionsProvider({
   const [openLinksInBrowser] = usePreference('app.browser.open_links_in_browser')
   const [autoOpenPanel] = usePreference('app.browser.auto_open_panel')
   const panelActions = useRightPanelActions()
-  const { isActive } = useRightPanelState()
-  const isAgentToolFlowActive = useCallback((toolCallId: string) => isActive(getFlowTabValue(toolCallId)), [isActive])
+  const panelState = useRightPanelState()
+  const isAgentToolFlowActive = useCallback(
+    (toolCallId: string) => panelState.isActive(getFlowTabValue(toolCallId)),
+    [panelState.isActive]
+  )
   const canOpenBrowser = panelActions.canOpen(BROWSER_PANE_ID)
   const openBrowserPanel = useCallback(
     (url: string) => {
@@ -836,9 +841,14 @@ function AgentRightPaneStateProvider({
   const showFileTabs = useCallback(
     (nextTabs: ArtifactPaneFileSelection[], next: ArtifactPaneFileSelection | null) => {
       artifactOpenRequestRef.current += 1
-      // Plain-text files open in the live editor; rendered previews stay read-only for now.
+      // Plain-text and canvas files open in the live editor; other rendered previews stay read-only.
       setEditMode(
-        next && !next.readOnly && !hasRenderedFilePreview(getArtifactPaneSelectionPath(next)) ? 'edit' : 'preview'
+        next &&
+          !next.readOnly &&
+          (isCanvasFilePath(getArtifactPaneSelectionPath(next)) ||
+            !hasRenderedFilePreview(getArtifactPaneSelectionPath(next)))
+          ? 'edit'
+          : 'preview'
       )
       setFileTabs(nextTabs)
       setPreviewFileSelection(next)
@@ -1021,6 +1031,7 @@ function AgentRightPaneStateProvider({
   )
   const scope = useMemo<AgentRightPanelScope>(
     () => ({
+      androidTitle: t('agent.right_pane.tabs.android'),
       browserTitle: t('agent.right_pane.tabs.browser'),
       developerMode: enableDeveloperMode,
       filePreviewSelection: previewFileSelection,
@@ -1109,6 +1120,8 @@ function AgentRightPaneFilesPanel({ active, scope }: RightPanelComponentProps<Ag
   const state = useAgentRightPaneFileState()
   const actions = useAgentRightPaneActions()
   const meta = useAgentRightPaneMeta()
+  const { t } = useTranslation()
+  const [creatingCanvas, setCreatingCanvas] = useState(false)
   const lastSelectableFileRef = useRef<string | null>(null)
   // The session outlives this view, so hiding it (Activity runs this cleanup) saves, even with autosave off.
   const fileSessionRef = useRef(state.fileSession)
@@ -1135,6 +1148,27 @@ function AgentRightPaneFilesPanel({ active, scope }: RightPanelComponentProps<Ag
     selectedFile: state.selectedFile,
     onExpandedIdsChange: actions.setFileTreeExpandedIds
   })
+  const refreshFileTree = model.refresh
+  const selectArtifactFile = actions.setSelectedFile
+  const createCanvas = useCallback(async () => {
+    if (!state.workspacePath || creatingCanvas) return
+    setCreatingCanvas(true)
+    try {
+      const created = await ipcApi.request('canvas.create', {
+        workspacePath: AbsoluteFilePathSchema.parse(state.workspacePath)
+      })
+      const fileName = created.relativePath
+      await refreshFileTree().catch((error) => {
+        logger.warn('Failed to refresh artifact tree after creating canvas', error)
+      })
+      selectArtifactFile(fileName)
+    } catch (error) {
+      logger.error('Failed to create canvas document', error as Error)
+      toast.error(t('agent.preview_pane.canvas.create_failed'))
+    } finally {
+      setCreatingCanvas(false)
+    }
+  }, [creatingCanvas, refreshFileTree, selectArtifactFile, state.workspacePath, t])
 
   // This subscription belongs to the files capability: message/status updates
   // cannot reach it, and filesystem updates cannot reach the other panels.
@@ -1183,10 +1217,29 @@ function AgentRightPaneFilesPanel({ active, scope }: RightPanelComponentProps<Ag
     },
     [sessionId]
   )
+  useIpcOn('canvas.changed', (event) => {
+    if (event.source !== 'agent' || event.workspacePath !== state.workspacePath) return
+    actions.openArtifactFile(event.absolutePath)
+  })
   const pane = (
     <ArtifactPaneView
       paneTitle={scope.filesTitle}
-      paneActions={<RightPanelHeaderControls canMaximize />}
+      paneActions={
+        <>
+          <Tooltip content={t('agent.preview_pane.canvas.new')} delay={800}>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label={t('agent.preview_pane.canvas.new')}
+              disabled={creatingCanvas || !state.workspacePath}
+              onClick={() => void createCanvas()}>
+              <Shapes size={16} />
+            </Button>
+          </Tooltip>
+          <RightPanelHeaderControls canMaximize />
+        </>
+      }
       workspacePath={state.workspacePath}
       previewFileSelection={state.previewFileSelection}
       fileTabs={state.fileTabs}
@@ -1218,6 +1271,10 @@ function AgentRightPaneFilesPanel({ active, scope }: RightPanelComponentProps<Ag
 }
 
 const ANNOTATION_TOKEN_LABEL_MAX = 32
+
+function AgentAndroidRightPanel({ active }: RightPanelComponentProps<AgentRightPanelScope>) {
+  return <AndroidEmulatorPane active={active} toolbarActions={<RightPanelHeaderControls canMaximize />} />
+}
 
 function AgentBrowserRightPanel({ active, scope }: RightPanelComponentProps<AgentRightPanelScope>) {
   const panelActions = useRightPanelActions()
@@ -1320,10 +1377,9 @@ const AgentToolFlowMessageList = memo(function AgentToolFlowMessageList({
     }),
     [meta.agentId, meta.sessionId, meta.sessionName, sessionId]
   )
-  const { openAgentToolFlow } = actions
   const openNestedFlow = useCallback(
-    (input: AgentToolFlowOpenInput) => openAgentToolFlow(input, true),
-    [openAgentToolFlow]
+    (input: AgentToolFlowOpenInput) => actions.openAgentToolFlow(input, true),
+    [actions.openAgentToolFlow]
   )
   const streamTopicId = useAgentSessionStreamTopic(meta.sessionId)
   const target = useMemo(
@@ -1879,6 +1935,7 @@ function resolveAgentTraceReadiness(scope: AgentRightPanelScope): RightPanelRead
 /** Stable capability registry; runtime messages are intentionally absent. */
 const TRACE_PANE_ID = 'trace'
 const BROWSER_PANE_ID = 'browser'
+const ANDROID_PANE_ID = 'android'
 const AGENT_RESOURCE_PANE_CAPABILITY = createResourcePaneCapability<AgentRightPanelScope>({
   instanceKey: 'agent-resources'
 })
@@ -1902,6 +1959,17 @@ const AGENT_BROWSER_PANE_CAPABILITY = {
     canMaximize: true
   })
 } satisfies RightPanelCapability<AgentRightPanelScope>
+const AGENT_ANDROID_PANE_CAPABILITY = {
+  component: AgentAndroidRightPanel,
+  resolve: (scope: AgentRightPanelScope) => ({
+    id: ANDROID_PANE_ID,
+    instanceKey: `session:${scope.meta.sessionId ?? ''}:android`,
+    title: scope.androidTitle,
+    readiness: scope.meta.sessionId && scope.meta.conversationState !== 'unavailable' ? 'ready' : 'unavailable',
+    headerMode: 'content',
+    canMaximize: true
+  })
+} satisfies RightPanelCapability<AgentRightPanelScope>
 const AGENT_RIGHT_PANEL_CAPABILITIES = [
   AGENT_RESOURCE_PANE_CAPABILITY,
   {
@@ -1916,6 +1984,7 @@ const AGENT_RIGHT_PANEL_CAPABILITIES = [
     })
   },
   AGENT_BROWSER_PANE_CAPABILITY,
+  AGENT_ANDROID_PANE_CAPABILITY,
   AGENT_TRACE_PANE_CAPABILITY,
   {
     component: AgentFlowRightPanel,
@@ -1950,9 +2019,11 @@ const AgentRightPaneViewport = memo(function AgentRightPaneViewport() {
 })
 
 const AgentRightPaneShortcuts = memo(function AgentRightPaneShortcuts({
-  browserEnabled = true
+  browserEnabled = true,
+  androidEnabled = true
 }: {
   browserEnabled?: boolean
+  androidEnabled?: boolean
 }) {
   const { t } = useTranslation()
   const [browserControlEnabled] = usePreference('app.browser.agent_control.enabled')
@@ -1969,6 +2040,13 @@ const AgentRightPaneShortcuts = memo(function AgentRightPaneShortcuts({
           tab={BROWSER_PANE_ID}
           label={t('agent.right_pane.tabs.browser')}
           icon={<Globe className="size-3.5" />}
+        />
+      )}
+      {androidEnabled && (
+        <RightPanelShortcut
+          tab={ANDROID_PANE_ID}
+          label={t('agent.right_pane.tabs.android')}
+          icon={<Smartphone className="size-3.5" />}
         />
       )}
       <AgentSessionDetailsToggle>

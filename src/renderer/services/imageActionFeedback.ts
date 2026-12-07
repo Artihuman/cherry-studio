@@ -1,7 +1,7 @@
 import type { TFunction } from 'i18next'
 
 import { toast } from '@renderer/services/toast'
-import type { ImageActionType } from '@renderer/utils/message/imageActionBus'
+import type { ImageActionType } from '@renderer/utils/message'
 
 interface ImageActionFeedbackRequest {
   id: number

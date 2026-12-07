@@ -2,7 +2,7 @@ import { isToolUIPart } from 'ai'
 import { useEffect, useState } from 'react'
 
 import { ipcApi, useIpcOn } from '@renderer/ipc'
-import { messagePartsAt, type MessagePartRows } from '@renderer/utils/message/messagePartRows'
+import { type MessagePartRows, messagePartsAt } from '@renderer/utils/message'
 import type { TopicStreamStatus } from '@shared/ai/transport'
 import { classifyTurn } from '@shared/ai/transport'
 import type { CherryUIMessage } from '@shared/data/types/message'

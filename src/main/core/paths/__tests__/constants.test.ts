@@ -25,25 +25,49 @@ function stubPlatform(platform: NodeJS.Platform) {
 
 function stubElectron({
   isPackaged = false,
-  userData = DEFAULT_USER_DATA
+  userData = DEFAULT_USER_DATA,
+  exe = '/mock/CherryStudio.exe'
 }: {
   isPackaged?: boolean
   userData?: string
+  exe?: string
 } = {}) {
   const state = { logs: DEFAULT_LOGS }
   const setAppLogsPath = vi.fn((p: string) => {
     state.logs = p
   })
+  const setPath = vi.fn()
   const getPath = vi.fn((key: string) => {
     if (key === 'logs') return state.logs
     if (key === 'userData') return userData
+    if (key === 'exe') return exe
     return '/mock/unknown'
   })
   vi.doMock('electron', () => ({
     __esModule: true,
-    app: { isPackaged, getPath, setAppLogsPath }
+    app: { isPackaged, getPath, setAppLogsPath, setPath }
   }))
-  return { setAppLogsPath, getPath }
+  return { setAppLogsPath, getPath, setPath }
+}
+
+/**
+ * dataRoot.ts probes writability by materialising directories and looks for the
+ * `.portable` marker / legacy profile with `existsSync`, so both need a
+ * controllable `node:fs` — otherwise the resolver would create real folders (or
+ * see the developer's own `~/.cherrystudio`) for whatever path the test stubs.
+ */
+function stubFs({ writable = true, existing = [] }: { writable?: boolean; existing?: string[] } = {}) {
+  const mkdirSync = vi.fn()
+  const accessSync = vi.fn(() => {
+    if (!writable) throw new Error('EACCES: permission denied')
+  })
+  const existsSync = vi.fn((p: string) => existing.includes(p))
+  const constants = { R_OK: 4, W_OK: 2, X_OK: 1 }
+  vi.doMock('node:fs', () => {
+    const fsMock = { mkdirSync, accessSync, existsSync, constants }
+    return { ...fsMock, default: fsMock }
+  })
+  return { mkdirSync, accessSync, existsSync }
 }
 
 // Stubbing process.platform does not switch the already-loaded `node:path`
@@ -218,5 +242,170 @@ describe('CS_DEV_PROFILE_ROOT validation', () => {
     expect(CHERRY_HOME).toBe(path.join(os.homedir(), '.cherrystudio'))
     expect(resolveDevUserDataPath()).toBe(`${DEFAULT_USER_DATA}DevQuito`)
     expect(LOGS_DIR).toBe(`${DEFAULT_LOGS}DevQuito`)
+  })
+})
+
+// A portable install must not write to the system drive: every Cherry-owned
+// writable directory has to follow the launcher's folder, which is the only
+// stable anchor (electron-builder unpacks to a fresh $PLUGINSDIR each launch).
+describe('portable builds', () => {
+  const PORTABLE_DIR = 'D:\\PortableApps\\CherryStudio'
+  const ROOT = path.win32.normalize(PORTABLE_DIR)
+
+  it('keeps Cherry home, logs, temp and crash dumps beside the launcher', async () => {
+    stubPlatform('win32')
+    stubWin32Path()
+    vi.stubEnv('PORTABLE_EXECUTABLE_DIR', PORTABLE_DIR)
+    const { setAppLogsPath, setPath } = stubElectron({ isPackaged: true })
+    stubFs()
+
+    const { BOOT_CONFIG_PATH, CHERRY_HOME, LOGS_DIR } = await loadConstants()
+    vi.doUnmock('node:path')
+
+    expect(CHERRY_HOME).toBe(path.win32.join(ROOT, 'cherry-home'))
+    expect(BOOT_CONFIG_PATH).toBe(path.win32.join(ROOT, 'cherry-home', 'boot-config.json'))
+    expect(LOGS_DIR).toBe(path.win32.join(ROOT, 'logs'))
+    expect(setAppLogsPath).toHaveBeenCalledWith(path.win32.join(ROOT, 'logs'))
+    expect(setPath).toHaveBeenCalledWith('temp', path.win32.join(ROOT, 'temp'))
+    expect(setPath).toHaveBeenCalledWith('crashDumps', path.win32.join(ROOT, 'crash'))
+  })
+
+  it('creates the redirected directories before Electron is told about them', async () => {
+    stubPlatform('win32')
+    stubWin32Path()
+    vi.stubEnv('PORTABLE_EXECUTABLE_DIR', PORTABLE_DIR)
+    stubElectron({ isPackaged: true })
+    const { mkdirSync } = stubFs()
+
+    await loadConstants()
+    vi.doUnmock('node:path')
+
+    // app.setPath() throws for a directory that does not exist, so every
+    // redirected path has to be materialised first.
+    for (const sub of ['logs', 'temp', 'crash']) {
+      expect(mkdirSync).toHaveBeenCalledWith(path.win32.join(ROOT, sub), { recursive: true })
+    }
+  })
+
+  // A locked USB stick reports the folder as present but rejects every create.
+  // Crashing on launch would be worse than landing on C:, but the user has to
+  // be able to find out why.
+  it('falls back to the platform defaults when the portable folder is not writable', async () => {
+    stubPlatform('win32')
+    stubWin32Path()
+    vi.stubEnv('PORTABLE_EXECUTABLE_DIR', PORTABLE_DIR)
+    const { setAppLogsPath, setPath } = stubElectron({ isPackaged: true })
+    stubFs({ writable: false })
+
+    const { CHERRY_HOME, LOGS_DIR } = await loadConstants()
+    vi.doUnmock('node:path')
+
+    expect(CHERRY_HOME).toBe(path.win32.join(os.homedir(), '.cherrystudio'))
+    expect(LOGS_DIR).toBe(DEFAULT_LOGS)
+    expect(setAppLogsPath).not.toHaveBeenCalled()
+    expect(setPath).not.toHaveBeenCalled()
+  })
+
+  it('ignores a relative PORTABLE_EXECUTABLE_DIR', async () => {
+    stubPlatform('win32')
+    stubWin32Path()
+    vi.stubEnv('PORTABLE_EXECUTABLE_DIR', 'PortableApps/CherryStudio')
+    const { setPath } = stubElectron({ isPackaged: true })
+    stubFs()
+
+    const { CHERRY_HOME } = await loadConstants()
+    vi.doUnmock('node:path')
+
+    expect(CHERRY_HOME).toBe(path.win32.join(os.homedir(), '.cherrystudio'))
+    expect(setPath).not.toHaveBeenCalled()
+  })
+
+  it('a packaged Windows install without the env var is left untouched', async () => {
+    stubPlatform('win32')
+    const { setAppLogsPath, setPath } = stubElectron({ isPackaged: true })
+    stubFs()
+
+    const { CHERRY_HOME, LOGS_DIR } = await loadConstants()
+
+    expect(CHERRY_HOME).toBe(path.join(os.homedir(), '.cherrystudio'))
+    expect(LOGS_DIR).toBe(DEFAULT_LOGS)
+    expect(setAppLogsPath).not.toHaveBeenCalled()
+    expect(setPath).not.toHaveBeenCalled()
+  })
+})
+
+// The env var only exists for electron-builder's launcher. A zip/dir install
+// extracted to D: has no such variable, so without an explicit marker it would
+// happily keep writing its profile and model caches to C:.
+describe('data root marker (.portable)', () => {
+  const INSTALL_DIR = 'D:\\CherryApps\\CherryStudio'
+  const EXE = path.win32.join(INSTALL_DIR, 'Cherry Studio.exe')
+  const MARKER = path.win32.join(INSTALL_DIR, '.portable')
+  const LEGACY_HOME = path.win32.join(os.homedir(), '.cherrystudio')
+
+  it('adopts the marker folder: home, logs, temp, crash all stay beside the install', async () => {
+    stubPlatform('win32')
+    stubWin32Path()
+    const { setAppLogsPath, setPath } = stubElectron({ isPackaged: true, exe: EXE })
+    stubFs({ existing: [MARKER] })
+
+    const { CHERRY_HOME, LOGS_DIR } = await loadConstants()
+    vi.doUnmock('node:path')
+
+    expect(CHERRY_HOME).toBe(path.win32.join(INSTALL_DIR, 'cherry-home'))
+    expect(LOGS_DIR).toBe(path.win32.join(INSTALL_DIR, 'logs'))
+    expect(setAppLogsPath).toHaveBeenCalledWith(path.win32.join(INSTALL_DIR, 'logs'))
+    expect(setPath).toHaveBeenCalledWith('temp', path.win32.join(INSTALL_DIR, 'temp'))
+    expect(setPath).toHaveBeenCalledWith('crashDumps', path.win32.join(INSTALL_DIR, 'crash'))
+  })
+
+  // The dangerous case: an existing user double-clicks a zip extracted to D:.
+  // Adopting the marker would point Cherry at an empty profile and look exactly
+  // like all chats/models were deleted.
+  it('ignores the marker when this machine already has a system-drive profile', async () => {
+    stubPlatform('win32')
+    stubWin32Path()
+    const { setAppLogsPath, setPath } = stubElectron({ isPackaged: true, exe: EXE })
+    stubFs({ existing: [MARKER, LEGACY_HOME] })
+
+    const { CHERRY_HOME, LOGS_DIR } = await loadConstants()
+    vi.doUnmock('node:path')
+
+    expect(CHERRY_HOME).toBe(LEGACY_HOME)
+    expect(LOGS_DIR).toBe(DEFAULT_LOGS)
+    expect(setAppLogsPath).not.toHaveBeenCalled()
+    expect(setPath).not.toHaveBeenCalled()
+  })
+
+  // Opting in = moving the profile first. Once `<marker>/cherry-home` exists the
+  // user has clearly decided where the data lives, so the legacy folder must not
+  // keep vetoing it.
+  it('adopts the marker when its cherry-home already exists', async () => {
+    stubPlatform('win32')
+    stubWin32Path()
+    const { setAppLogsPath } = stubElectron({ isPackaged: true, exe: EXE })
+    stubFs({ existing: [MARKER, LEGACY_HOME, path.win32.join(INSTALL_DIR, 'cherry-home')] })
+
+    const { CHERRY_HOME, LOGS_DIR } = await loadConstants()
+    vi.doUnmock('node:path')
+
+    expect(CHERRY_HOME).toBe(path.win32.join(INSTALL_DIR, 'cherry-home'))
+    expect(LOGS_DIR).toBe(path.win32.join(INSTALL_DIR, 'logs'))
+    expect(setAppLogsPath).toHaveBeenCalledWith(path.win32.join(INSTALL_DIR, 'logs'))
+  })
+
+  it('falls back to the platform defaults when the marker folder is read-only', async () => {
+    stubPlatform('win32')
+    stubWin32Path()
+    const { setAppLogsPath, setPath } = stubElectron({ isPackaged: true, exe: EXE })
+    stubFs({ writable: false, existing: [MARKER] })
+
+    const { CHERRY_HOME, LOGS_DIR } = await loadConstants()
+    vi.doUnmock('node:path')
+
+    expect(CHERRY_HOME).toBe(LEGACY_HOME)
+    expect(LOGS_DIR).toBe(DEFAULT_LOGS)
+    expect(setAppLogsPath).not.toHaveBeenCalled()
+    expect(setPath).not.toHaveBeenCalled()
   })
 })

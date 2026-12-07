@@ -7,6 +7,15 @@ const updateProviderMock = vi.fn()
 const deleteApiKeyMock = vi.fn()
 const copilotLogoutMock = vi.fn()
 
+vi.mock('@renderer/ipc', () => ({
+  ipcApi: {
+    request: (route: string) => {
+      if (route === 'copilot.logout') return copilotLogoutMock()
+      return Promise.resolve(undefined)
+    }
+  }
+}))
+
 vi.mock('@renderer/hooks/useProvider', () => ({
   useProvider: (...args: any[]) => useProviderMock(...args)
 }))
@@ -45,7 +54,6 @@ describe('GithubCopilotSettings', () => {
       addApiKey: vi.fn(),
       deleteApiKey: deleteApiKeyMock
     })
-    ;(window as any).api = { copilot: { logout: copilotLogoutMock } }
   })
 
   it('clears stored custom headers with a whole-key null merge patch on logout', async () => {

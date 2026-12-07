@@ -8,7 +8,7 @@ import type { MessageExportView } from '@renderer/types/messageExport'
 import type { Model } from '@renderer/types/model'
 import { messagesToPlainText } from '@renderer/utils/export'
 import { markdownToPlainText } from '@renderer/utils/markdown'
-import { withPriorCitationParts } from '@renderer/utils/message/exportView'
+import { withPriorCitationParts } from '@renderer/utils/message'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import {
   AGENT_SESSION_MESSAGES_MAX_LIMIT,

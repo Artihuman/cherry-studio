@@ -1,5 +1,4 @@
-import type { ComposerAttachment } from '@renderer/utils/message/composerAttachment'
-import { getComposerTextFromParts } from '@renderer/utils/message/composerTokens'
+import { type ComposerAttachment, getComposerTextFromParts } from '@renderer/utils/message'
 import type { ComposerQueuedMessagePayload } from '@shared/ai/transport'
 import type { CherryMessagePart } from '@shared/data/types/message'
 

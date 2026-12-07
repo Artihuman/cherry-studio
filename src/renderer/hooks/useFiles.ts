@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import type { FileMetadata } from '@renderer/types/file'
 import { filterSupportedFiles } from '@renderer/utils/file'
@@ -48,14 +49,16 @@ export const useFiles = (props?: Props) => {
       const useAllFiles = extensions.length > 20
 
       setSelecting(true)
-      const _files = await window.api.file.select({
-        properties: selectProps,
-        filters: [
-          {
-            name: 'Files',
-            extensions: useAllFiles ? ['*'] : extensions.map((i) => i.replace('.', ''))
-          }
-        ]
+      const _files = await ipcApi.request('file.select', {
+        options: {
+          properties: selectProps,
+          filters: [
+            {
+              name: 'Files',
+              extensions: useAllFiles ? ['*'] : extensions.map((i) => i.replace('.', ''))
+            }
+          ]
+        }
       })
       setSelecting(false)
 

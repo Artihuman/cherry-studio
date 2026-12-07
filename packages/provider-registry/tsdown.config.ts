@@ -12,9 +12,6 @@ export default defineConfig({
   outDir: 'dist',
   format: ['esm', 'cjs'],
   clean: true,
-  dts: {
-    generator: 'tsgo',
-    tsgo: { moduleUrl: import.meta.resolve('@typescript/native') }
-  },
+  dts: true,
   tsconfig: 'tsconfig.json'
 })

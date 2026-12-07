@@ -11,8 +11,7 @@ import { invalidateCachedMessageUiStates } from '@renderer/services/messageUiSta
 import { toast } from '@renderer/services/toast'
 import type { Assistant } from '@renderer/types/assistant'
 import type { Topic } from '@renderer/types/topic'
-import { sharedMessageToUIMessage } from '@renderer/utils/message/messageProjection'
-import { resolveUniqueModelId } from '@renderer/utils/message/modelIdentity'
+import { sharedMessageToUIMessage, resolveUniqueModelId } from '@renderer/utils/message'
 import type { AiStreamOpenResponse } from '@shared/ai/transport'
 import { DataApiError, ErrorCode } from '@shared/data/api/errors'
 import type {

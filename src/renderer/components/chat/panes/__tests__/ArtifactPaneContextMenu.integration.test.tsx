@@ -278,22 +278,28 @@ describe('ArtifactPane Context Menu Integration', () => {
       targets: defaultExternalTargets
     })
     mocks.openTarget.mockResolvedValue(undefined)
-    mocks.ipcRequest.mockImplementation(async (route: string) => ({
-      ok: true,
-      data: route === 'file.get_clipboard_status' ? { ok: true } : undefined
-    }))
+    mocks.ipcRequest.mockImplementation(async (route: string, input?: any) => {
+      if (route === 'command.show_popup_menu') {
+        return { ok: true, data: await mocks.showNativePopupMenu(input?.model, input?.anchor) }
+      }
+      if (route === 'file.fs.read_text') {
+        return { ok: true, data: await mocks.readText(input?.pathOrUrl) }
+      }
+      if (route === 'file.read_external') {
+        return { ok: true, data: await mocks.readExternal(input?.filePath, input?.detectEncoding) }
+      }
+      return {
+        ok: true,
+        data: route === 'file.get_clipboard_status' ? { ok: true } : undefined
+      }
+    })
     mocks.clipboardWrite.mockResolvedValue(undefined)
     Object.defineProperty(navigator, 'clipboard', {
       configurable: true,
       value: { writeText: mocks.clipboardWrite }
     })
     window.api = {
-      ipcApi: { request: mocks.ipcRequest },
-      fs: { readText: mocks.readText },
-      file: { readExternal: mocks.readExternal },
-      command: {
-        showNativePopupMenu: mocks.showNativePopupMenu
-      }
+      ipcApi: { request: mocks.ipcRequest }
     } as never
   })
 

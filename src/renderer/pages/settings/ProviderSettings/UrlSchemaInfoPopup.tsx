@@ -296,11 +296,7 @@ const PopupContainer = ({ id, apiKey: newApiKey, baseUrl, type, name, open, reso
                   checked={resolution === value}
                   onChange={() => setResolution(value)}
                 />
-                {t(
-                  value === 'merge'
-                    ? 'settings.models.provider_import_resolution_merge'
-                    : 'settings.models.provider_import_resolution_replace'
-                )}
+                {t(`settings.models.provider_import_resolution_${value}`)}
               </label>
             ))}
           </fieldset>

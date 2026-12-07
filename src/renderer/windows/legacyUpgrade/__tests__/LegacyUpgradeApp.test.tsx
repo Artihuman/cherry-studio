@@ -1,10 +1,14 @@
 import '@testing-library/jest-dom/vitest'
+import type { ElectronAPI } from '@electron-toolkit/preload'
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { beforeEach, expect, it, vi } from 'vitest'
 
 import type { LegacyInstallState, LegacyUpgradeScreen } from '@shared/types/legacyUpgrade'
 
 import LegacyUpgradeApp from '../LegacyUpgradeApp'
+
+/** This window loads `preload/simplest.ts`, whose raw bridge the typed global narrows away. */
+const systemBridge = () => window.electron as unknown as ElectronAPI
 
 const copy: LegacyUpgradeScreen = {
   title: 'Upgrade safely',
@@ -28,7 +32,7 @@ it.each([
   fireEvent.click(screen.getByRole('button', { name: copy.olderVersions }))
   expect(screen.getByText(copy.prerequisite)).toBeVisible()
   fireEvent.click(screen.getByRole('button', { name: label }))
-  expect(window.electron.ipcRenderer.invoke).toHaveBeenCalledWith('legacy-upgrade:download', target)
+  expect(systemBridge().ipcRenderer.invoke).toHaveBeenCalledWith('legacy-upgrade:download', target)
   expect(screen.getByRole('button', { name: 'Download 2.2.2' })).toBeDisabled()
   expect(screen.getByRole('button', { name: 'Download 1.9.12' })).toBeDisabled()
 })
@@ -36,7 +40,7 @@ it.each([
 it('offers an exit without starting a download', () => {
   render(<LegacyUpgradeApp screen={copy} />)
   fireEvent.click(screen.getByRole('button', { name: 'Quit' }))
-  expect(window.electron.ipcRenderer.invoke).toHaveBeenCalledExactlyOnceWith('legacy-upgrade:quit')
+  expect(systemBridge().ipcRenderer.invoke).toHaveBeenCalledExactlyOnceWith('legacy-upgrade:quit')
 })
 
 const installation = {
@@ -54,23 +58,23 @@ const installation = {
 
 it('shows progress, cancellation and retry while never offering a second install during handoff', async () => {
   let publish!: (event: unknown, state: LegacyInstallState) => void
-  vi.mocked(window.electron.ipcRenderer.on).mockImplementation((_channel, listener) => {
+  vi.mocked(systemBridge().ipcRenderer.on).mockImplementation((_channel, listener) => {
     publish = (event, state) => listener(event as Electron.IpcRendererEvent, state)
     return vi.fn()
   })
-  vi.mocked(window.electron.ipcRenderer.invoke).mockImplementation(async (channel) =>
+  vi.mocked(systemBridge().ipcRenderer.invoke).mockImplementation(async (channel) =>
     channel === 'legacy-upgrade:get-state' ? { phase: 'idle' } : undefined
   )
   render(<LegacyUpgradeApp screen={{ ...copy, installation }} />)
   await screen.findByText(installation.detail)
   await act(async () => fireEvent.click(screen.getByRole('button', { name: installation.action })))
-  expect(window.electron.ipcRenderer.invoke).toHaveBeenCalledWith('legacy-upgrade:install')
+  expect(systemBridge().ipcRenderer.invoke).toHaveBeenCalledWith('legacy-upgrade:install')
   await act(async () => publish({}, { phase: 'downloading', percent: 42 }))
   expect(screen.getByText('42%')).toBeVisible()
   expect(screen.getByRole('progressbar', { name: installation.downloading })).toHaveAttribute('value', '42')
   expect(screen.getByRole('button', { name: installation.action })).toBeDisabled()
   await act(async () => fireEvent.click(screen.getByRole('button', { name: installation.cancel })))
-  expect(window.electron.ipcRenderer.invoke).toHaveBeenCalledWith('legacy-upgrade:cancel')
+  expect(systemBridge().ipcRenderer.invoke).toHaveBeenCalledWith('legacy-upgrade:cancel')
   await act(async () => publish({}, { phase: 'failed' }))
   expect(screen.getByRole('button', { name: installation.retry })).toBeEnabled()
   await act(async () => publish({}, { phase: 'installing' }))
@@ -84,7 +88,7 @@ it('uses the prerequisite installer instead of starting an unsafe bridge install
   )
   expect(screen.getByText(copy.prerequisite)).toBeVisible()
   await act(async () => fireEvent.click(screen.getByRole('button', { name: copy.downloadPrerequisite })))
-  expect(window.electron.ipcRenderer.invoke).toHaveBeenCalledWith('legacy-upgrade:download', 'prerequisite')
+  expect(systemBridge().ipcRenderer.invoke).toHaveBeenCalledWith('legacy-upgrade:download', 'prerequisite')
   expect(screen.queryByRole('button', { name: installation.action })).not.toBeInTheDocument()
 })
 
@@ -106,7 +110,7 @@ it.each(['prerequisite', 'bridge'] as const)('lets portable users download the %
   expect(prerequisite).toBeEnabled()
   expect(bridge).toBeEnabled()
   await act(async () => fireEvent.click(target === 'bridge' ? bridge : prerequisite))
-  expect(window.electron.ipcRenderer.invoke).toHaveBeenCalledExactlyOnceWith('legacy-upgrade:download', target)
+  expect(systemBridge().ipcRenderer.invoke).toHaveBeenCalledExactlyOnceWith('legacy-upgrade:download', target)
 })
 
 it('offers the pinned prerequisite installation without offering the migration release', async () => {
@@ -116,5 +120,5 @@ it('offers the pinned prerequisite installation without offering the migration r
   expect(screen.getByRole('button', { name: copy.downloadPrerequisite })).toBeVisible()
   expect(screen.queryByRole('button', { name: copy.download })).not.toBeInTheDocument()
   await act(async () => fireEvent.click(screen.getByRole('button', { name: prerequisite.action })))
-  expect(window.electron.ipcRenderer.invoke).toHaveBeenCalledWith('legacy-upgrade:install')
+  expect(systemBridge().ipcRenderer.invoke).toHaveBeenCalledWith('legacy-upgrade:install')
 })

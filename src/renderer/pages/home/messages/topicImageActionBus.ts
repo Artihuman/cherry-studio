@@ -1,10 +1,6 @@
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
 import type { Topic } from '@renderer/types/topic'
-import {
-  createImageActionBus,
-  type ImageActionRequest,
-  type ImageActionType
-} from '@renderer/utils/message/imageActionBus'
+import { createImageActionBus, type ImageActionRequest, type ImageActionType } from '@renderer/utils/message'
 
 export type TopicImageActionType = ImageActionType
 

@@ -3,7 +3,7 @@ import type { Editor } from '@tiptap/core'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { NotesTreeNode } from '@renderer/types/note'
-import type { ComposerAttachment } from '@renderer/utils/message/composerAttachment'
+import type { ComposerAttachment } from '@renderer/utils/message'
 
 import type { ComposerSuggestionItem } from '../../../quickPanel'
 import { useNoteReferenceMentionItems } from '../useNoteReferenceMentionItems'

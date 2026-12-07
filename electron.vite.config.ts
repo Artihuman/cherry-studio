@@ -19,6 +19,7 @@ import { buildFlatContractCss } from './packages/ui/scripts/build-theme-css'
 import { chunkExportGuardPlugin } from './scripts/checkChunkExports'
 import { claudeCodeBinaryManifest } from './scripts/claudeCodeBinaryManifest'
 import { uiContractPlugin } from './scripts/uiContract/vitePlugin'
+import { windowCspPlugin } from './scripts/windowCsp'
 import { parseReleaseHistory, validateCurrentReleaseHistory } from './src/shared/utils/releaseNotes'
 import { getSentryBuildContext } from './src/shared/utils/sentry'
 
@@ -286,6 +287,8 @@ export default defineConfig({
       __APP_RELEASE_VERSION__: JSON.stringify(pkg.version)
     },
     plugins: [
+      // Owns every window's Content-Security-Policy; the html files carry none.
+      windowCspPlugin({ dev: isDev }),
       uiContractPlugin(),
       tanstackRouter({
         target: 'react',

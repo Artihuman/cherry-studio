@@ -33,9 +33,14 @@ describe('assistant catalog presets', () => {
     Object.assign(window, {
       api: {
         ...window.api,
-        fs: {
-          ...window.api.fs,
-          read: assistantCatalogMocks.read
+        ipcApi: {
+          ...window.api?.ipcApi,
+          request: async (route: string, input: { pathOrUrl: string; encoding?: string }) => {
+            if (route === 'file.fs.read') {
+              return { ok: true, data: await assistantCatalogMocks.read(input.pathOrUrl, input.encoding) }
+            }
+            return { ok: true, data: undefined }
+          }
         }
       }
     })

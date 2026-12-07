@@ -82,7 +82,10 @@ describe('quoting selected math', () => {
     MockUsePreferenceUtils.resetMocks()
     MockUsePreferenceUtils.setPreferenceValue('chat.message.math.single_dollar', true)
     window.getSelection()?.removeAllRanges()
-    window.api.quoteToMainWindow = vi.fn().mockResolvedValue(undefined)
+    window.api.ipcApi = {
+      ...window.api.ipcApi,
+      request: vi.fn().mockResolvedValue({ ok: true, data: undefined })
+    }
   })
 
   it.each([
@@ -114,8 +117,8 @@ describe('quoting selected math', () => {
       window.getSelection()?.removeAllRanges()
       await user.click(await screen.findByRole('menuitem', { name: 'chat.message.quote' }))
 
-      await waitFor(() => expect(window.api.quoteToMainWindow).toHaveBeenCalledWith(quoted))
-      const quotedText = vi.mocked(window.api.quoteToMainWindow).mock.calls[0][0]
+      await waitFor(() => expect(window.api.ipcApi.request).toHaveBeenCalledWith('window.main.quote', { text: quoted }))
+      const quotedText = (vi.mocked(window.api.ipcApi.request).mock.calls[0][1] as { text: string }).text
       view.unmount()
       const result = render(
         <AppMarkdown singleDollarMath={singleDollar}>{formatQuoteTokenPromptText(quotedText)}</AppMarkdown>
@@ -138,8 +141,10 @@ describe('quoting selected math', () => {
     fireEvent.contextMenu(message)
     await user.click(await screen.findByRole('menuitem', { name: 'chat.message.quote' }))
 
-    await waitFor(() => expect(window.api.quoteToMainWindow).toHaveBeenCalledWith('$a$\\(b\\)$c$'))
-    const quotedText = vi.mocked(window.api.quoteToMainWindow).mock.calls[0][0]
+    await waitFor(() =>
+      expect(window.api.ipcApi.request).toHaveBeenCalledWith('window.main.quote', { text: '$a$\\(b\\)$c$' })
+    )
+    const quotedText = (vi.mocked(window.api.ipcApi.request).mock.calls[0][1] as { text: string }).text
     view.unmount()
     const result = render(<AppMarkdown>{formatQuoteTokenPromptText(quotedText)}</AppMarkdown>)
 
@@ -161,8 +166,8 @@ describe('quoting selected math', () => {
     fireEvent.contextMenu(message)
     await user.click(await screen.findByRole('menuitem', { name: 'chat.message.quote' }))
 
-    await waitFor(() => expect(window.api.quoteToMainWindow).toHaveBeenCalled())
-    const quotedText = vi.mocked(window.api.quoteToMainWindow).mock.calls[0][0]
+    await waitFor(() => expect(window.api.ipcApi.request).toHaveBeenCalled())
+    const quotedText = (vi.mocked(window.api.ipcApi.request).mock.calls[0][1] as { text: string }).text
     view.unmount()
     const result = render(<AppMarkdown>{formatQuoteTokenPromptText(quotedText)}</AppMarkdown>)
 
@@ -186,9 +191,11 @@ describe('quoting selected math', () => {
     await user.click(await screen.findByRole('menuitem', { name: 'chat.message.quote' }))
 
     await waitFor(() =>
-      expect(window.api.quoteToMainWindow).toHaveBeenCalledWith('Hello $E=mc^2$ world\n$$\nx=1\n$$\nafter')
+      expect(window.api.ipcApi.request).toHaveBeenCalledWith('window.main.quote', {
+        text: 'Hello $E=mc^2$ world\n$$\nx=1\n$$\nafter'
+      })
     )
-    const quotedText = vi.mocked(window.api.quoteToMainWindow).mock.calls[0][0]
+    const quotedText = (vi.mocked(window.api.ipcApi.request).mock.calls[0][1] as { text: string }).text
     view.unmount()
     const result = render(<AppMarkdown>{formatQuoteTokenPromptText(quotedText)}</AppMarkdown>)
 

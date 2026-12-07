@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { loggerService } from '@logger'
 import { type FileTreeNode } from '@renderer/components/FileTree'
 import { useDirectoryTree } from '@renderer/hooks/useDirectoryTree'
+import { ipcApi } from '@renderer/ipc'
 import { DirectoryTreeSession } from '@renderer/services/DirectoryTreeSession'
 import { joinPath } from '@renderer/utils/path'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
@@ -229,14 +230,17 @@ function useArtifactFileSearch(workspacePath: string | undefined, searchKeyword:
     if (!workspacePath || !trimmedSearch) return
     const generation = Symbol()
     searchGenerationRef.current = generation
-    const entries = await window.api.file.listDirectoryEntries(AbsoluteFilePathSchema.parse(workspacePath), {
-      recursive: true,
-      maxDepth: 0,
-      includeHidden: false,
-      includeFiles: true,
-      includeDirectories: false,
-      maxEntries: ARTIFACT_FILE_SEARCH_MAX_ENTRIES,
-      searchPattern: trimmedSearch
+    const entries = await ipcApi.request('file.list_directory_entries', {
+      dirPath: AbsoluteFilePathSchema.parse(workspacePath),
+      options: {
+        recursive: true,
+        maxDepth: 0,
+        includeHidden: false,
+        includeFiles: true,
+        includeDirectories: false,
+        maxEntries: ARTIFACT_FILE_SEARCH_MAX_ENTRIES,
+        searchPattern: trimmedSearch
+      }
     })
     if (generation !== searchGenerationRef.current) return
     setSearchTree(projectDirectoryEntries(workspacePath, entries))

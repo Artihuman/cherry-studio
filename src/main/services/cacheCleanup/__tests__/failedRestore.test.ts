@@ -96,15 +96,21 @@ describe('failed restore cleanup', () => {
     expect(await fs.readFile(path.join(candidate, 'keep'), 'utf8')).toBe('keep')
   })
 
-  it('rejects a candidate replaced by a symbolic link after planning', async () => {
-    const plan = await collectFailedRestoreTargets()
-    const live = path.join(root, 'cherrystudio.sqlite')
-    await fs.writeFile(live, 'keep')
-    await fs.unlink(candidate)
-    await fs.symlink(live, candidate, 'file')
-    expect(await removeFailedRestoreTarget(plan.targets[0])).toEqual({ state: 'skipped' })
-    expect((await collectFailedRestoreTargets()).targets).toEqual([])
-    expect(await fs.readFile(live, 'utf8')).toBe('keep')
-    expect((await fs.lstat(candidate)).isSymbolicLink()).toBe(true)
-  })
+  // A file symlink needs SeCreateSymbolicLinkPrivilege on Windows, and no
+  // unprivileged stand-in exists for one.
+  // oxlint-disable-next-line native-platform/explicit-tags -- Skipped on the only host it cannot run on.
+  it.skipIf(process.platform === 'win32')(
+    'rejects a candidate replaced by a symbolic link after planning',
+    async () => {
+      const plan = await collectFailedRestoreTargets()
+      const live = path.join(root, 'cherrystudio.sqlite')
+      await fs.writeFile(live, 'keep')
+      await fs.unlink(candidate)
+      await fs.symlink(live, candidate, 'file')
+      expect(await removeFailedRestoreTarget(plan.targets[0])).toEqual({ state: 'skipped' })
+      expect((await collectFailedRestoreTargets()).targets).toEqual([])
+      expect(await fs.readFile(live, 'utf8')).toBe('keep')
+      expect((await fs.lstat(candidate)).isSymbolicLink()).toBe(true)
+    }
+  )
 })

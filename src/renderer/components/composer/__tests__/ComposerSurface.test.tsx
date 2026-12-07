@@ -4,8 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { Editor } from '@tiptap/core'
 import { Mapping } from '@tiptap/pm/transform'
 import type * as TiptapReact from '@tiptap/react'
-import type { ButtonHTMLAttributes, CSSProperties, HTMLAttributes, ReactNode } from 'react'
-import { useState } from 'react'
+import { type ButtonHTMLAttributes, type CSSProperties, type HTMLAttributes, type ReactNode, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -16,13 +15,13 @@ import zhCn from '@renderer/i18n/locales/zh-cn.json'
 import { voiceTargetManager } from '@renderer/services/voice'
 import { VoiceTargetManager } from '@renderer/services/voice/VoiceTargetManager'
 import { COMPOSER_FILE_KIND, type FileMetadata } from '@renderer/types/file'
-import type { ComposerAttachment } from '@renderer/utils/message/composerAttachment'
 import {
   COMPOSER_CLIPBOARD_FRAGMENT_MIME,
+  type ComposerAttachment,
   createComposerClipboardFragment,
   readComposerClipboardFragment,
   writeComposerRichClipboardContent
-} from '@renderer/utils/message/composerClipboard'
+} from '@renderer/utils/message'
 import { FILE_TYPE } from '@shared/types/file'
 
 import { ComposerContextProvider, ComposerLayerActiveProvider } from '../ComposerContext'
@@ -564,9 +563,6 @@ describe('ComposerSurface', () => {
       configurable: true,
       value: {
         ...window.api,
-        fs: {
-          readText: mocks.fsReadText
-        },
         file: {
           getPathForFile: vi.fn().mockReturnValue('')
         }
@@ -574,9 +570,14 @@ describe('ComposerSurface', () => {
     })
     vi.mocked(window.api.ipcApi.request)
       .mockReset()
-      .mockResolvedValue({
-        ok: true,
-        data: { kind: 'file', type: 'other', size: 4, createdAt: 0, modifiedAt: 0, mime: 'application/octet-stream' }
+      .mockImplementation(async (route, input) => {
+        if (route === 'file.fs.read_text') {
+          return { ok: true, data: await mocks.fsReadText((input as { pathOrUrl: string }).pathOrUrl) }
+        }
+        return {
+          ok: true,
+          data: { kind: 'file', type: 'other', size: 4, createdAt: 0, modifiedAt: 0, mime: 'application/octet-stream' }
+        }
       })
     Object.defineProperty(window, 'toast', {
       configurable: true,
@@ -4624,7 +4625,15 @@ describe('ComposerSurface', () => {
         count: 1
       }
       vi.mocked(window.api.file.getPathForFile).mockReturnValue(file.path)
-      window.api.file.get = vi.fn().mockResolvedValue(file)
+      vi.mocked(window.api.ipcApi.request).mockImplementation(async (route) => {
+        if (route === 'file.get') {
+          return { ok: true, data: file }
+        }
+        return {
+          ok: true,
+          data: { kind: 'file', type: 'other', size: 4, createdAt: 0, modifiedAt: 0, mime: 'application/octet-stream' }
+        }
+      })
       if (selected) {
         mocks.selection = {
           empty: false,
@@ -5720,7 +5729,7 @@ describe('ComposerSurface', () => {
     let ctrlEnterHandled = false
     act(() => {
       mocks.preferences['chat.input.send_message_shortcut'] = 'Ctrl+Enter'
-      // oxlint-disable-next-line @eslint-react/dom-no-flush-sync -- Simulates the post-commit window before passive effects flush.
+      // eslint-disable-next-line @eslint-react/dom/no-flush-sync -- Simulates the post-commit window before passive effects flush.
       flushSync(() => {
         rerender(<ComposerSurface {...baseProps} onSendDraft={onSendDraft} />)
       })
@@ -5744,7 +5753,7 @@ describe('ComposerSurface', () => {
 
     let handled = false
     act(() => {
-      // oxlint-disable-next-line @eslint-react/dom-no-flush-sync -- Simulates the post-commit window before passive effects flush.
+      // eslint-disable-next-line @eslint-react/dom/no-flush-sync -- Simulates the post-commit window before passive effects flush.
       flushSync(() => {
         rerender(<ComposerSurface {...baseProps} onSendDraft={nextSendDraft} />)
       })

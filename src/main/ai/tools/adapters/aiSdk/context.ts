@@ -16,6 +16,8 @@ import type { McpResource } from '@shared/types/mcp'
 export interface RequestContext {
   /** Stable id for the whole request — telemetry trace key. */
   readonly requestId: string
+  /** Trusted Agent session id; absent for ordinary assistant/utility requests. */
+  readonly agentSessionId?: string
 
   /** Absent for synthetic / IPC-driven invocations. */
   readonly topicId?: string

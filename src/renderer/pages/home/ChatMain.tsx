@@ -10,7 +10,7 @@ import type {
 } from '@renderer/components/chat/messages/types'
 import type { Assistant } from '@renderer/types/assistant'
 import type { Topic } from '@renderer/types/topic'
-import type { MessagePartRows } from '@renderer/utils/message/messagePartRows'
+import type { MessagePartRows } from '@renderer/utils/message'
 import type { CherryUIMessage } from '@shared/data/types/message'
 
 import { useHomeMessageListProviderValue } from './messages/homeMessageListAdapter'

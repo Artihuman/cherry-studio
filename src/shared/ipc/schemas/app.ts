@@ -32,7 +32,36 @@ const cacheCleanupGroupsInputSchema = z
     path: ['groups']
   })
 
+const openDialogOptionsSchema = z.object({
+  title: z.string().optional(),
+  defaultPath: z.string().optional(),
+  buttonLabel: z.string().optional(),
+  filters: z.array(z.object({ name: z.string(), extensions: z.array(z.string()) })).optional(),
+  properties: z
+    .array(
+      z.enum([
+        'openFile',
+        'openDirectory',
+        'multiSelections',
+        'showHiddenFiles',
+        'createDirectory',
+        'promptToCreate',
+        'noResolveAliases',
+        'treatPackageAsDirectory',
+        'dontAddToRecent'
+      ])
+    )
+    .optional()
+})
+
 export const appRequestSchemas = {
+  'app.select': defineRoute({ input: openDialogOptionsSchema.optional(), output: z.string().nullable() }),
+  'app.has_write_permission': defineRoute({ input: z.object({ path: z.string() }), output: z.boolean() }),
+  'app.resolve_path': defineRoute({ input: z.object({ path: z.string() }), output: z.string() }),
+  'app.is_path_inside': defineRoute({
+    input: z.object({ childPath: z.string(), parentPath: z.string() }),
+    output: z.boolean()
+  }),
   'app.edition.get': defineRoute({ input: z.void(), output: z.enum(APP_EDITIONS) }),
   'app.mobile.get_android_download_url': defineRoute({ input: z.void(), output: z.url() }),
   'app.get_info': defineRoute({

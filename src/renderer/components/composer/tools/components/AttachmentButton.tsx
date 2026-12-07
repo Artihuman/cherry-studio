@@ -5,9 +5,10 @@ import { useTranslation } from 'react-i18next'
 import { getQuickPanelSearchAliases } from '@renderer/components/composer/quickPanel'
 import { ATTACHMENT_TOOLBAR_MANIFEST } from '@renderer/components/composer/tools/toolbarManifests'
 import type { ToolLauncherApi } from '@renderer/components/composer/tools/types'
+import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import { filterSupportedFiles } from '@renderer/utils/file'
-import { type ComposerAttachment, toComposerAttachments } from '@renderer/utils/message/composerAttachment'
+import { type ComposerAttachment, toComposerAttachments } from '@renderer/utils/message'
 
 interface Props {
   launcher: ToolLauncherApi
@@ -31,14 +32,16 @@ const useAttachmentToolController = ({ launcher, couldAddImageFile, extensions, 
       const useAllFiles = extensions.length > 20
 
       setSelecting(true)
-      const _files = await window.api.file.select({
-        properties: ['openFile', 'multiSelections'],
-        filters: [
-          {
-            name: 'Files',
-            extensions: useAllFiles ? ['*'] : extensions.map((i) => i.replace('.', ''))
-          }
-        ]
+      const _files = await ipcApi.request('file.select', {
+        options: {
+          properties: ['openFile', 'multiSelections'],
+          filters: [
+            {
+              name: 'Files',
+              extensions: useAllFiles ? ['*'] : extensions.map((i) => i.replace('.', ''))
+            }
+          ]
+        }
       })
       setSelecting(false)
       window.requestAnimationFrame(() => restoreFocus?.())

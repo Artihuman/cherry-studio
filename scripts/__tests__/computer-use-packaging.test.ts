@@ -6,13 +6,11 @@ import path from 'node:path'
 
 import { expect, it } from 'vitest'
 
-import { nativeTypeScriptCli } from '../typescript-native.mjs'
-
 const projectRoot = path.join(import.meta.dirname, '..', '..')
-const require = createRequire(import.meta.url)
 
 it('ships an SDK that loads and resolves types without a local checkout or native runtime', async () => {
   const manifest = JSON.parse(await readFile(path.join(projectRoot, 'package.json'), 'utf8'))
+  const require = createRequire(import.meta.url)
   const sdkRoot = path.dirname(path.dirname(require.resolve('@cherrystudio/computer-use')))
   const sdkManifest = JSON.parse(await readFile(path.join(sdkRoot, 'package.json'), 'utf8'))
   expect(sdkManifest.version).toBe(manifest.devDependencies['@cherrystudio/computer-use'])
@@ -58,7 +56,7 @@ void client
     execFileSync(
       process.execPath,
       [
-        nativeTypeScriptCli,
+        require.resolve('typescript/bin/tsc'),
         '--noEmit',
         '--strict',
         '--module',

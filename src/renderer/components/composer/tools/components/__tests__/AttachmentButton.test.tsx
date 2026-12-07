@@ -52,9 +52,14 @@ describe('AttachmentToolRuntime', () => {
     vi.clearAllMocks()
     window.api = {
       ...window.api,
-      file: {
-        ...window.api?.file,
-        select: vi.fn(async () => [selectedFile])
+      ipcApi: {
+        ...window.api?.ipcApi,
+        request: async (route: string) => {
+          if (route === 'file.select') {
+            return { ok: true, data: [selectedFile] }
+          }
+          return { ok: true, data: undefined }
+        }
       }
     }
     restoreRequestAnimationFrame = installSyncRafMock()

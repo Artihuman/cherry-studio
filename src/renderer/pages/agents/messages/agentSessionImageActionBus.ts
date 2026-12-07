@@ -1,8 +1,4 @@
-import {
-  createImageActionBus,
-  type ImageActionRequest,
-  type ImageActionType
-} from '@renderer/utils/message/imageActionBus'
+import { type ImageActionRequest, type ImageActionType, createImageActionBus } from '@renderer/utils/message'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 
 export type AgentSessionImageActionType = ImageActionType

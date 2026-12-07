@@ -248,8 +248,12 @@ const McpServersList: FC = () => {
     setExporting(true)
     try {
       const content = serializeMcpServersForExport(mcpServers)
-      await window.api.file.save('mcp-servers.json', new TextEncoder().encode(content), {
-        filters: [{ name: t('assistants.presets.import.file_filter'), extensions: ['json'] }]
+      await ipcApi.request('file.save', {
+        path: 'mcp-servers.json',
+        content: new TextEncoder().encode(content),
+        options: {
+          filters: [{ name: t('assistants.presets.import.file_filter'), extensions: ['json'] }]
+        }
       })
     } catch {
       toast.error(t('settings.mcp.exportFailed'))

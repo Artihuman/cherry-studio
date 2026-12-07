@@ -58,5 +58,9 @@ export const windowHandlers: IpcHandlersFor<typeof windowRequestSchemas> = {
   },
   'window.main.reload': async () => {
     application.get('MainWindowService').reloadMainWindow()
+  },
+  'window.main.quote': async ({ text }, { senderId }) => {
+    const sourceWindow = senderId ? application.get('WindowManager').getWindow(senderId) : undefined
+    application.get('MainWindowService').quoteToMainWindow(text, sourceWindow?.webContents)
   }
 }

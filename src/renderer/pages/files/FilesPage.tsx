@@ -543,9 +543,11 @@ function FilesPage({ entryId, onEntryIdChange }: FilesPageProps) {
 
   const handleUploadClick = useCallback(async () => {
     try {
-      const selected = await window.api.file.select({
-        properties: ['openFile', 'multiSelections'],
-        filters: [{ name: t('files.all'), extensions: ['*'] }]
+      const selected = await ipcApi.request('file.select', {
+        options: {
+          properties: ['openFile', 'multiSelections'],
+          filters: [{ name: t('files.all'), extensions: ['*'] }]
+        }
       })
       if (!selected || selected.length === 0) return
 

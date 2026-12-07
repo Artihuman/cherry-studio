@@ -1,14 +1,11 @@
-import { exec, execFile } from 'child_process'
+import { exec } from 'child_process'
 import * as fs from 'fs/promises'
 import * as path from 'path'
 import { promisify } from 'util'
 
 import * as linguistLanguages from 'linguist-languages'
 
-import { nativeTypeScriptCli } from './typescript-native.mjs'
-
 const execAsync = promisify(exec)
-const execFileAsync = promisify(execFile)
 
 type LanguageData = {
   type: string
@@ -101,13 +98,7 @@ async function format(filePath: string): Promise<void> {
 async function checkTypeScript(filePath: string): Promise<void> {
   console.log('🧐 Checking file with TypeScript compiler...')
   try {
-    await execFileAsync(process.execPath, [
-      nativeTypeScriptCli,
-      '--noEmit',
-      '--skipLibCheck',
-      '--ignoreConfig',
-      filePath
-    ])
+    await execAsync(`pnpm tsc --noEmit --skipLibCheck --ignoreConfig ${filePath}`)
     console.log('✅ TypeScript check passed.')
   } catch (e: any) {
     console.error('❌ TypeScript check failed:', e.stdout || e.stderr)

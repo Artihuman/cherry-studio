@@ -1,4 +1,4 @@
-import type { JSONContent, TiptapEditorHTMLElement } from '@tiptap/core'
+import { type JSONContent, type TiptapEditorHTMLElement } from '@tiptap/core'
 import { redoDepth, undoDepth } from '@tiptap/pm/history'
 import { EditorState } from '@tiptap/pm/state'
 import type { EditorView } from '@tiptap/pm/view'
@@ -33,20 +33,22 @@ import { useTranslation } from 'react-i18next'
 import { Button, ScrollArea, Tooltip } from '@cherrystudio/ui'
 import { cn } from '@cherrystudio/ui/lib/utils'
 import NarrowLayout from '@renderer/components/chat/layout/NarrowLayout'
-import type {
-  QuickPanelContextType,
-  QuickPanelInputAdapter,
-  QuickPanelInputEvent,
-  QuickPanelListItem,
-  QuickPanelOpenOptions,
-  QuickPanelTriggerInfo
+import {
+  type QuickPanelContextType,
+  type QuickPanelInputAdapter,
+  type QuickPanelInputEvent,
+  type QuickPanelListItem,
+  type QuickPanelOpenOptions,
+  type QuickPanelTriggerInfo,
+  QuickPanelView,
+  useQuickPanel
 } from '@renderer/components/QuickPanel'
-import { QuickPanelView, useQuickPanel } from '@renderer/components/QuickPanel'
 import { useRichTextEditorKernel } from '@renderer/components/RichEditor/useRichTextEditorKernel'
 import SendMessageButton from '@renderer/components/SendMessageButton'
 import { usePreference } from '@renderer/data/hooks/usePreference'
 import { CodeStyleContext } from '@renderer/hooks/useCodeStyle'
 import { useTimer } from '@renderer/hooks/useTimer'
+import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import { isPastedTextFileMetadata } from '@renderer/types/file'
 import { isComposerInputTokenKind, isComposerSkillCommandToken } from '@renderer/utils/composerTokenPolicy'
@@ -56,13 +58,13 @@ import {
   resolveNewlineShortcut,
   resolveSendShortcut
 } from '@renderer/utils/input'
-import type { ComposerAttachment } from '@renderer/utils/message/composerAttachment'
 import {
+  type ComposerAttachment,
   createComposerRichClipboardContentFromDraft,
   readComposerClipboardFragmentFromDataTransfer,
   readComposerClipboardFragmentFromSessionCache,
   writeComposerClipboardData
-} from '@renderer/utils/message/composerClipboard'
+} from '@renderer/utils/message'
 import { type AgentSessionSlashCommand, findAgentSlashCommand } from '@shared/ai/agentSessionSlashCommands'
 import type { SlashCommand } from '@shared/ai/slashCommands'
 import type { ComposerShortcut } from '@shared/data/preference/preferenceTypes'
@@ -1068,7 +1070,7 @@ export default function ComposerSurfaceRuntime({
       if (!file || !editor || editor.isDestroyed) return
 
       try {
-        const fileText = await window.api.fs.readText(file.path)
+        const fileText = await ipcApi.request('file.fs.read_text', { pathOrUrl: file.path })
         const position = typeof nodeViewProps.getPos === 'function' ? nodeViewProps.getPos() : undefined
         const content = fileText ? buildInsertedInlineContent(editor, fileText) : []
 

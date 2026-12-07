@@ -1,7 +1,7 @@
 import { useEffect, useEffectEvent, useMemo, useState } from 'react'
 
 import { loggerService } from '@logger'
-import { projectedReplies, type TopicView } from '@renderer/utils/message/projectedReplies'
+import { projectedReplies, type TopicView } from '@renderer/utils/message'
 import { type ActiveExecution, classifyTurn, type TopicStreamStatus } from '@shared/ai/transport'
 import type { CherryUIMessage } from '@shared/data/types/message'
 

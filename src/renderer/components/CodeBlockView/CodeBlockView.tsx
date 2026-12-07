@@ -36,6 +36,7 @@ import { LazyCodeEditor } from '@renderer/components/LazyCodeEditor'
 import type { BasicPreviewHandles } from '@renderer/components/Preview/types'
 import { usePreviewImageReady } from '@renderer/components/Preview/usePreviewImageReady'
 import { useCodeStyle } from '@renderer/hooks/useCodeStyle'
+import { ipcApi } from '@renderer/ipc'
 import { pyodideService } from '@renderer/services/PyodideService'
 import { toast } from '@renderer/services/toast'
 import { getExtensionByLanguage } from '@renderer/utils/codeLanguage'
@@ -267,7 +268,7 @@ export const CodeBlockView: React.FC<Props> = memo((props) => {
     }
 
     const ext = getExtensionByLanguage(currentLanguage)
-    void window.api.file.save(`${fileName}${ext}`, currentSource)
+    void ipcApi.request('file.save', { path: `${fileName}${ext}`, content: currentSource })
   }, [])
 
   const handleRunScript = useCallback(() => {

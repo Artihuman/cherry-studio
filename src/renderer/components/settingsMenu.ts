@@ -21,6 +21,7 @@ import {
   ScanText,
   Search,
   Settings2,
+  Smartphone,
   Terminal,
   TextCursorInput,
   ToolCase,
@@ -112,6 +113,12 @@ export const settingsMenu: readonly SettingsMenuEntry[] = [
     route: '/settings/browser',
     titleKey: 'settings.browser.title',
     icon: createElement(Globe),
+    groupKey: BUILTIN_TOOLS_GROUP_KEY
+  },
+  {
+    route: '/settings/android-emulator',
+    titleKey: 'settings.androidEmulator.title',
+    icon: createElement(Smartphone),
     groupKey: BUILTIN_TOOLS_GROUP_KEY
   },
   {

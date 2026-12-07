@@ -8,7 +8,7 @@ import { useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { useSidebarActivationGateway } from '@renderer/components/app/sidebarShortcuts'
-import { TabsProvider } from '@renderer/components/layout/TabsProvider'
+import { TabsProvider } from '@renderer/components/shell/TabsProvider'
 import { cacheService } from '@renderer/data/CacheService'
 import { createMiniApp } from '@renderer/hooks/__tests__/fixtures/miniApp'
 import { useTabs } from '@renderer/hooks/tab'

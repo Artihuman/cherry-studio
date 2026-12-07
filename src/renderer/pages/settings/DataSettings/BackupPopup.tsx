@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -12,11 +12,11 @@ import {
 } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import { getBackupProgressLabelKey } from '@renderer/i18n/label'
+import { useIpcOn } from '@renderer/ipc'
 import { backup } from '@renderer/services/BackupService'
 import { createPopup, type PopupInjectedProps } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
 import { getLocalizedBackupErrorMessage } from '@renderer/utils/backup'
-import { IpcChannel } from '@shared/IpcChannel'
 
 interface OwnProps {
   forceFullBackup?: boolean
@@ -38,15 +38,9 @@ const PopupContainer: React.FC<Props> = ({ forceFullBackup = false, open, resolv
   const { t } = useTranslation()
   const [skipBackupFile] = usePreference('data.backup.general.skip_backup_file')
 
-  useEffect(() => {
-    const removeListener = window.electron.ipcRenderer.on(IpcChannel.BackupProgress, (_, data: ProgressData) => {
-      setProgressData(data)
-    })
-
-    return () => {
-      removeListener()
-    }
-  }, [])
+  useIpcOn('backup.progress', (data) => {
+    setProgressData(data as ProgressData)
+  })
 
   const onOk = async () => {
     setSubmitting(true)

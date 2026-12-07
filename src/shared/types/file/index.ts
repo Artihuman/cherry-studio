@@ -24,9 +24,6 @@ export {
   type BatchMutationResult,
   type CreateInternalEntryIpcParams,
   type EnsureExternalEntryIpcParams,
-  type FileFilter,
-  type FileIpcApi,
-  type GetPhysicalPathIpcParams,
   type ReadResult
 } from './ipc'
 export { type EntryCleanupSummary, type OrphanReport, type OrphanReportCounts } from './sweep'

@@ -1,7 +1,7 @@
 import { useMemo } from 'react'
 
 import { useToolResult } from '@renderer/hooks/useToolResult'
-import { normalizeToolOutputResponse } from '@renderer/utils/message/toolOutput'
+import { normalizeToolOutputResponse } from '@renderer/utils/message'
 import {
   type DeferredToolOutput,
   envelopeDisplayExcerpt,

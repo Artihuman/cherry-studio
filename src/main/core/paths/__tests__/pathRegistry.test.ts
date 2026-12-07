@@ -92,6 +92,35 @@ describe('buildPathRegistry', () => {
     }
   })
 
+  // AVDs are multi-gigabyte. The emulator's own default is `~/.android`, which
+  // would put them on the system drive even when the SDK was moved elsewhere.
+  it('keeps AVDs and the emulator user home beside the managed SDK', () => {
+    const previous = process.env.ANDROID_AVD_HOME
+    try {
+      delete process.env.ANDROID_AVD_HOME
+      const registry = buildPathRegistry()
+      const toolchainRoot = path.dirname(registry['feature.android.sdk'])
+      expect(registry['feature.android.avd']).toBe(path.join(toolchainRoot, 'avd'))
+      expect(registry['feature.android.home']).toBe(path.join(toolchainRoot, 'home'))
+      expect(registry['feature.android.avd'].startsWith(os.homedir())).toBe(false)
+      expect(registry['feature.android.home'].startsWith(os.homedir())).toBe(false)
+    } finally {
+      if (previous === undefined) delete process.env.ANDROID_AVD_HOME
+      else process.env.ANDROID_AVD_HOME = previous
+    }
+  })
+
+  it('honours an explicit ANDROID_AVD_HOME the way the emulator launcher does', () => {
+    const previous = process.env.ANDROID_AVD_HOME
+    try {
+      process.env.ANDROID_AVD_HOME = '/selected/avd'
+      expect(buildPathRegistry()['feature.android.avd']).toBe('/selected/avd')
+    } finally {
+      if (previous === undefined) delete process.env.ANDROID_AVD_HOME
+      else process.env.ANDROID_AVD_HOME = previous
+    }
+  })
+
   it.each(['darwin', 'win32', 'linux'] as const)(
     'locates the %s addon in target-specific unpackable resources',
     (platform) => {

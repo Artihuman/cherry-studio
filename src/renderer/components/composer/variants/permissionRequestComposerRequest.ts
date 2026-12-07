@@ -8,7 +8,7 @@ import {
   type ToolResponseLike
 } from '@renderer/components/chat/messages/tools/toolResponse'
 import type { MessageToolApprovalMatch } from '@renderer/components/chat/messages/types'
-import { messagePartEntries, type MessagePartRows } from '@renderer/utils/message/messagePartRows'
+import { messagePartEntries, type MessagePartRows } from '@renderer/utils/message'
 import type { CherryMessagePart } from '@shared/data/types/message'
 import type { CommandApprovalDetails } from '@shared/data/types/uiParts'
 

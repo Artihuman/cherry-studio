@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next'
 import { Button } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
+import { ANDROID_TOOL_GROUP } from '@shared/ai/androidTools'
 import { BROWSER_TOOL_GROUP } from '@shared/ai/browserTools'
 import { CLAUDE_TOOL_CATEGORIES, type ClaudeToolCategory } from '@shared/ai/claudecode/toolRegistry'
 import { COMPUTER_USE_TOOL_GROUP } from '@shared/ai/computerUseTools'
@@ -52,6 +53,7 @@ export function BuiltinToolsField({
   const { t } = useTranslation()
   const [browserEnabled] = usePreference('app.browser.agent_control.enabled')
   const [computerUseEnabled] = usePreference('app.computer_use.agent_control.enabled')
+  const [androidEnabled] = usePreference('app.android.agent_control.enabled')
   const disabled = useMemo(() => new Set(disabledTools), [disabledTools])
   const setEnabled = (id: string, enabled: boolean) =>
     onDisabledToolsChange(enabled ? disabledTools.filter((name) => name !== id) : [...disabledTools, id])
@@ -88,6 +90,14 @@ export function BuiltinToolsField({
       description: t('settings.computerUse.controlHelp'),
       available: computerUseEnabled,
       settingsPath: '/settings/computer-use' as const
+    },
+    {
+      id: ANDROID_TOOL_GROUP,
+      title: t('settings.androidEmulator.title'),
+      name: t('settings.androidEmulator.control'),
+      description: t('settings.androidEmulator.controlHelp'),
+      available: androidEnabled,
+      settingsPath: '/settings/android-emulator' as const
     }
   ]
 

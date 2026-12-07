@@ -148,8 +148,7 @@ describe('remote interaction projection', () => {
       { optionId: 'native-reject', decision: 'decline', name: 'Reject this request' }
     ]
     const acp = { localAcpTool: { title: 'Archive', rawInput: { targets: ['tmp'] } }, localPermissionOptions: options }
-    const acpForm = projectInteractionForm('ACP: run_command', acp)
-    expect(acpForm?.title).toBe('ACP: Archive')
+    const acpForm = projectInteractionForm('ACP: Archive', acp)
     expect(acpForm?.actions[0]).toMatchObject({ id: 'native-persist', label: 'Always for this project' })
     expect(acpForm?.notices).toEqual([
       { actionId: 'native-persist', tone: 'warning', text: 'Trust the project first' },

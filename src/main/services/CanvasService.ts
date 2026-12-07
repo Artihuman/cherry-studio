@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto'
-import { mkdir } from 'node:fs/promises'
+import { access, mkdir, rename, rm } from 'node:fs/promises'
 import path from 'node:path'
 
 import { and, desc, eq } from 'drizzle-orm'
+import { ZodError } from 'zod'
 
 import { application } from '@application'
 import { notifyDataApiDataChange } from '@data/dataApiDataChange'
@@ -23,16 +24,55 @@ import {
   applyCanvasOperations,
   CANVAS_FILE_SUFFIX,
   createEmptyCanvasDocument,
+  describeCanvasParseFailure,
   parseCanvasDocument,
   serializeCanvasDocument,
   type CanvasDocument
 } from '@shared/types/canvas'
+import {
+  composeCanvasDiagram,
+  layoutCanvasInsertion,
+  type CanvasDiagramSpec,
+  type CanvasInsertionItemSpec
+} from '@shared/types/canvasLayout'
 import type { AbsoluteFilePath } from '@shared/types/file'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 
 const logger = loggerService.withContext('CanvasService')
 
 export type CanvasChangeSource = 'ui' | 'agent' | 'external'
+
+/**
+ * Readable summary of a rejected patch.
+ *
+ * `applyCanvasOperations` raises plain errors for the common mistakes — a
+ * duplicate id, a missing item, a field that does not belong to the item's
+ * type — and those messages are already sentences. Only the document-level
+ * violations reach it through `CanvasDocumentSchema.parse`, whose Zod error
+ * message is the raw issues array serialized as JSON; that is folded into a
+ * sentence here so the model and the user read the same thing.
+ */
+function describeCanvasPatchFailure(error: unknown): string {
+  if (error instanceof ZodError) {
+    const detail = error.issues
+      .map((issue) => issue.message)
+      .filter((message) => Boolean(message))
+      .join('; ')
+    return `Canvas patch is invalid: ${detail}`
+  }
+  return error instanceof Error ? error.message : String(error)
+}
+
+/** A canvas title doubles as its file name, so it has to survive every supported filesystem. */
+function canvasFileStem(title: string): string {
+  return title
+    .replace(/[\\/:*?"<>|\p{Cc}]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/^\.+/, '')
+    .slice(0, 60)
+    .trim()
+}
 
 export class CanvasService {
   async createForSession(agentSessionId: string): Promise<CanvasIpcResult> {
@@ -54,6 +94,91 @@ export class CanvasService {
       {
         workspacePath: AbsoluteFilePathSchema.parse(session.workspace.path),
         ...input
+      },
+      'agent'
+    )
+  }
+
+  /**
+   * Compose a diagram from a node/edge description, laid out and appended in one revision.
+   *
+   * The layout runs here rather than in the model's head: an agent that has to invent
+   * coordinates produces overlapping boxes, while a description of the graph is something
+   * it can get right.
+   */
+  async composeForSession(
+    agentSessionId: string,
+    input: { relativePath: string; baseRevision: number; diagram: CanvasDiagramSpec }
+  ): Promise<CanvasIpcResult> {
+    const session = agentSessionService.getById(agentSessionId)
+    const workspacePath = AbsoluteFilePathSchema.parse(session.workspace.path)
+    const { absolutePath } = await this.resolveFile(workspacePath, input.relativePath)
+    const snapshot = await readEditSnapshot(absolutePath)
+    const parsed = parseCanvasDocument(new TextDecoder().decode(snapshot.data))
+    if (!parsed.ok) throw new IpcError('CANVAS_INVALID_DOCUMENT', parsed.error.message, { reason: parsed.reason })
+    if (parsed.document.revision !== input.baseRevision) {
+      throw new IpcError('CANVAS_REVISION_CONFLICT', 'Canvas changed since it was read', {
+        expectedRevision: input.baseRevision,
+        currentRevision: parsed.document.revision
+      })
+    }
+    let composed: CanvasDocument
+    try {
+      composed = composeCanvasDiagram(parsed.document, input.diagram)
+    } catch (error) {
+      throw new IpcError('CANVAS_INVALID_DIAGRAM', error instanceof Error ? error.message : String(error))
+    }
+    const known = new Set(parsed.document.items.map((item) => item.id))
+    const operations: CanvasPatchOperation[] = composed.items
+      .filter((item) => !known.has(item.id))
+      .map((item) => ({ op: 'add', item }))
+    return this.applyPatch(
+      {
+        workspacePath,
+        relativePath: input.relativePath,
+        baseRevision: input.baseRevision,
+        operations
+      },
+      'agent'
+    )
+  }
+
+  async insertForSession(
+    agentSessionId: string,
+    input: {
+      relativePath: string
+      baseRevision: number
+      items: readonly CanvasInsertionItemSpec[]
+    }
+  ): Promise<CanvasIpcResult> {
+    const session = agentSessionService.getById(agentSessionId)
+    const workspacePath = AbsoluteFilePathSchema.parse(session.workspace.path)
+    const { absolutePath } = await this.resolveFile(workspacePath, input.relativePath)
+    const snapshot = await readEditSnapshot(absolutePath)
+    const parsed = parseCanvasDocument(new TextDecoder().decode(snapshot.data))
+    if (!parsed.ok) throw new IpcError('CANVAS_INVALID_DOCUMENT', parsed.error.message, { reason: parsed.reason })
+    if (parsed.document.revision !== input.baseRevision) {
+      throw new IpcError('CANVAS_REVISION_CONFLICT', 'Canvas changed since it was read', {
+        expectedRevision: input.baseRevision,
+        currentRevision: parsed.document.revision
+      })
+    }
+    let inserted: CanvasDocument
+    try {
+      inserted = layoutCanvasInsertion(parsed.document, input.items)
+    } catch (error) {
+      throw new IpcError('CANVAS_INVALID_DIAGRAM', error instanceof Error ? error.message : String(error))
+    }
+    const known = new Set(parsed.document.items.map((item) => item.id))
+    const operations: CanvasPatchOperation[] = inserted.items
+      .filter((item) => !known.has(item.id))
+      .map((item) => ({ op: 'add', item }))
+    return this.applyPatch(
+      {
+        workspacePath,
+        relativePath: input.relativePath,
+        baseRevision: input.baseRevision,
+        operations
       },
       'agent'
     )
@@ -168,6 +293,60 @@ export class CanvasService {
     }
   }
 
+  /**
+   * Rename a canvas by renaming its file.
+   *
+   * The file name is the title, so this is the only rename that keeps the mirror row honest —
+   * a title-only update would drift from `basename(relativePath)` on the next scan.
+   */
+  async rename(workspacePath: AbsoluteFilePath, relativePath: string, title: string): Promise<CanvasIpcResult> {
+    const { workspace, absolutePath } = await this.resolveFile(workspacePath, relativePath)
+    const stem = canvasFileStem(title)
+    if (!stem) throw new IpcError('CANVAS_TITLE_INVALID', 'Canvas title must contain a letter or a number')
+    const directory = path.posix.dirname(relativePath)
+    const nextRelativePath = await this.availableRelativePath(workspace.path, directory === '.' ? '' : directory, stem)
+    if (nextRelativePath === relativePath) return this.open(workspacePath, relativePath)
+    const nextAbsolutePath = AbsoluteFilePathSchema.parse(await validatePath(nextRelativePath, workspace.path))
+    await rename(absolutePath, nextAbsolutePath)
+    this.invalidateMirror(absolutePath)
+    const result = await this.open(workspacePath, nextRelativePath)
+    this.broadcast(result, 'ui')
+    return result
+  }
+
+  async duplicate(workspacePath: AbsoluteFilePath, relativePath: string): Promise<CanvasIpcResult> {
+    const { workspace, absolutePath } = await this.resolveFile(workspacePath, relativePath)
+    const snapshot = await readEditSnapshot(absolutePath)
+    const parsed = parseCanvasDocument(new TextDecoder().decode(snapshot.data))
+    if (!parsed.ok) throw new IpcError('CANVAS_INVALID_DOCUMENT', parsed.error.message, { reason: parsed.reason })
+    const directory = path.posix.dirname(relativePath)
+    const nextRelativePath = await this.availableRelativePath(
+      workspace.path,
+      directory === '.' ? '' : directory,
+      `${path.basename(relativePath, CANVAS_FILE_SUFFIX)}-copy`
+    )
+    const nextAbsolutePath = AbsoluteFilePathSchema.parse(await validatePath(nextRelativePath, workspace.path))
+    await atomicWriteFile(nextAbsolutePath, serializeCanvasDocument(parsed.document))
+    const sync = this.syncMirror(nextAbsolutePath, parsed.document)
+    const result: CanvasIpcResult = {
+      id: sync.id ?? randomUUID(),
+      workspacePath: AbsoluteFilePathSchema.parse(workspace.path),
+      relativePath: nextRelativePath,
+      absolutePath: nextAbsolutePath,
+      document: parsed.document,
+      revision: parsed.document.revision,
+      mirrorPending: sync.pending
+    }
+    this.broadcast(result, 'ui')
+    return result
+  }
+
+  async remove(workspacePath: AbsoluteFilePath, relativePath: string): Promise<void> {
+    const { absolutePath } = await this.resolveFile(workspacePath, relativePath)
+    await rm(absolutePath, { force: true })
+    this.invalidateMirror(absolutePath)
+  }
+
   async applyPatch(
     input: {
       workspacePath: AbsoluteFilePath
@@ -191,7 +370,7 @@ export class CanvasService {
     try {
       document = applyCanvasOperations(parsed.document, input.operations)
     } catch (error) {
-      throw new IpcError('CANVAS_INVALID_PATCH', error instanceof Error ? error.message : String(error))
+      throw new IpcError('CANVAS_INVALID_PATCH', describeCanvasPatchFailure(error))
     }
     await this.validateMediaReferences(workspace.path, document)
     const encoded = new TextEncoder().encode(serializeCanvasDocument(document))
@@ -217,6 +396,27 @@ export class CanvasService {
     }
     this.broadcast(result, source)
     return result
+  }
+
+  /**
+   * Write-time guard for the canvas document format.
+   *
+   * A `.canvas.json` that does not parse is worse than a missing file: the
+   * mirror row is dropped (`invalidateMirror`), so the canvas disappears from
+   * every list and `open()` refuses it — the bytes stay on disk with no way
+   * back. Every write path that can land a canvas document calls this before
+   * committing, so such a document never reaches the disk.
+   *
+   * A path that is not a canvas document is not this guard's business and
+   * passes through untouched.
+   */
+  async assertWritableCanvasContent(absolutePath: AbsoluteFilePath, data: string | Uint8Array): Promise<void> {
+    if (!absolutePath.toLowerCase().endsWith(CANVAS_FILE_SUFFIX)) return
+    const text = typeof data === 'string' ? data : new TextDecoder().decode(data)
+    const parsed = parseCanvasDocument(text)
+    if (!parsed.ok) {
+      throw new IpcError('CANVAS_INVALID_DOCUMENT', describeCanvasParseFailure(parsed))
+    }
   }
 
   /** Called after FileEditSession commits an ordinary editor write. */
@@ -259,6 +459,16 @@ export class CanvasService {
     return rows.map(this.toEntity)
   }
 
+  /** Canvases the agent may see: the ones mirrored under its own session workspace. */
+  listForSession(agentSessionId: string): CanvasEntity[] {
+    const session = agentSessionService.getById(agentSessionId)
+    const target = path.resolve(session.workspace.path)
+    const workspace = agentWorkspaceService
+      .list({ includeSystem: true })
+      .find((candidate) => path.resolve(candidate.path) === target)
+    return workspace ? this.list(workspace.id) : []
+  }
+
   getById(id: string): CanvasEntity {
     const [row] = application
       .get('DbService')
@@ -270,6 +480,20 @@ export class CanvasService {
       .all()
     if (!row) throw DataApiErrorFactory.notFound('Canvas', id)
     return this.toEntity(row)
+  }
+
+  /** First free `stem`, `stem-2`, … inside `directory`, so a rename never clobbers a sibling. */
+  private async availableRelativePath(workspacePath: string, directory: string, stem: string): Promise<string> {
+    const prefix = directory ? `${directory}/` : ''
+    for (let attempt = 1; ; attempt += 1) {
+      const candidate = `${prefix}${attempt === 1 ? stem : `${stem}-${attempt}`}${CANVAS_FILE_SUFFIX}`
+      const absolutePath = AbsoluteFilePathSchema.parse(await validatePath(candidate, workspacePath))
+      try {
+        await access(absolutePath)
+      } catch {
+        return candidate
+      }
+    }
   }
 
   private async resolveFile(workspacePath: AbsoluteFilePath, relativePath: string) {

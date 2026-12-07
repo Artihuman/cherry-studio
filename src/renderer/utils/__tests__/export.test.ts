@@ -4,20 +4,21 @@ import { beforeEach, describe, expect, it, test, vi } from 'vitest'
 import type { MessageExportView } from '@renderer/types/messageExport'
 import type { Message, MessageBlock } from '@renderer/types/newMessage'
 import { AssistantMessageStatus, MessageBlockStatus, MessageBlockType } from '@renderer/types/newMessage'
-import type * as MessageFind from '@renderer/utils/message/find'
+import type * as MessageUtils from '@renderer/utils/message'
 
 // --- Mocks Setup ---
 
+const mockIpcRequest = vi.hoisted(() => vi.fn())
+vi.mock('@renderer/ipc', () => ({ ipcApi: { request: mockIpcRequest } }))
+
 // Mock window.api
 beforeEach(() => {
+  mockIpcRequest.mockReset().mockResolvedValue('')
   Object.defineProperty(window, 'api', {
     value: {
       file: {
         read: vi.fn().mockResolvedValue('[]'),
         writeWithId: vi.fn()
-      },
-      fs: {
-        readText: vi.fn().mockResolvedValue('')
       }
     },
     configurable: true
@@ -25,10 +26,8 @@ beforeEach(() => {
 })
 
 // Mock the find utility functions - crucial for the test
-vi.mock('@renderer/utils/message/find', async (importOriginal) => ({
-  // `[cite:id]` resolution is the behaviour under test in the copy case below,
-  // so keep the real implementation rather than restating it as a mock.
-  getToolCitationExport: (await importOriginal<typeof MessageFind>()).getToolCitationExport,
+vi.mock('@renderer/utils/message', async (importOriginal) => ({
+  ...(await importOriginal<typeof MessageUtils>()),
   // Gated copy/naming variant — text-only here (the mock never synthesises
   // code/error/translation), which already matches dropping error/translation.
   getNamingTextContent: vi.fn((message: Message & { _fullBlocks?: MessageBlock[]; parts?: any[] }) => {
@@ -321,7 +320,7 @@ describe('export', () => {
     it('should copy the stored pasted text instead of the file token label', async () => {
       // A long paste becomes a `.txt` attachment whose display name ("Pasted text.txt")
       // is the only thing the old copy produced — the actual pasted text must win.
-      ;(window.api.fs.readText as any).mockResolvedValue('the full pasted content')
+      mockIpcRequest.mockResolvedValue('the full pasted content')
       const testMessage = createExportView(
         [
           {
@@ -354,11 +353,11 @@ describe('export', () => {
 
       expect(result).toBe('Look at this:the full pasted content')
       expect(result).not.toContain('Pasted text.txt')
-      expect(window.api.fs.readText).toHaveBeenCalledWith('/tmp/pasted_text.txt')
+      expect(mockIpcRequest).toHaveBeenCalledWith('file.fs.read_text', { pathOrUrl: '/tmp/pasted_text.txt' })
     })
 
     it('should keep the token label when the pasted text file is unreadable', async () => {
-      ;(window.api.fs.readText as any).mockRejectedValue(new Error('ENOENT'))
+      mockIpcRequest.mockRejectedValue(new Error('ENOENT'))
       const testMessage = createExportView(
         [
           {
@@ -414,7 +413,7 @@ describe('export', () => {
     it('starts independent pasted-text reads concurrently and keeps message order', async () => {
       const started: string[] = []
       const resolvers = new Map<string, (value: string) => void>()
-      ;(window.api.fs.readText as any).mockImplementation((path: string) => {
+      mockIpcRequest.mockImplementation((_route: string, { pathOrUrl: path }: { pathOrUrl: string }) => {
         started.push(path)
         return new Promise<string>((resolve) => {
           resolvers.set(path, resolve)
@@ -443,7 +442,7 @@ describe('export', () => {
 
     // Catches eager dedupe that skips later paths after a failed first read for the same sourceId.
     it('retries the next path when a duplicate sourceId fails on the first read', async () => {
-      ;(window.api.fs.readText as any).mockImplementation((path: string) => {
+      mockIpcRequest.mockImplementation((_route: string, { pathOrUrl: path }: { pathOrUrl: string }) => {
         if (path === '/tmp/missing.txt') return Promise.reject(new Error('ENOENT'))
         return Promise.resolve(`from:${path}`)
       })
@@ -464,14 +463,14 @@ describe('export', () => {
       const result = await messagesToPlainText([message])
 
       expect(result).toContain('from:/tmp/recovered.txt')
-      expect(window.api.fs.readText).toHaveBeenCalledWith('/tmp/missing.txt')
-      expect(window.api.fs.readText).toHaveBeenCalledWith('/tmp/recovered.txt')
+      expect(mockIpcRequest).toHaveBeenCalledWith('file.fs.read_text', { pathOrUrl: '/tmp/missing.txt' })
+      expect(mockIpcRequest).toHaveBeenCalledWith('file.fs.read_text', { pathOrUrl: '/tmp/recovered.txt' })
     })
 
     // Catches fileUrlToPath throwing on a malformed or non-file pasted-text URL and
     // rejecting the whole export instead of leaving that token's display label.
     it('falls back to the token label when a pasted-text URL is malformed or not a file', async () => {
-      ;(window.api.fs.readText as any).mockImplementation((path: string) => {
+      mockIpcRequest.mockImplementation((_route: string, { pathOrUrl: path }: { pathOrUrl: string }) => {
         if (path === '/tmp/ok.txt') return Promise.resolve('recovered body')
         return Promise.reject(new Error(`unexpected read ${path}`))
       })
@@ -492,13 +491,13 @@ describe('export', () => {
       expect(result).toContain('Bad:Broken paste.txt')
       expect(result).toContain('Remote:Remote paste.txt')
       expect(result).toContain('Ok:recovered body')
-      expect(window.api.fs.readText).toHaveBeenCalledTimes(1)
-      expect(window.api.fs.readText).toHaveBeenCalledWith('/tmp/ok.txt')
+      expect(mockIpcRequest).toHaveBeenCalledTimes(1)
+      expect(mockIpcRequest).toHaveBeenCalledWith('file.fs.read_text', { pathOrUrl: '/tmp/ok.txt' })
     })
 
     // Catches parallel fan-out that re-reads every duplicate path after the first success.
     it('does not re-read a duplicate sourceId after the first successful read', async () => {
-      ;(window.api.fs.readText as any).mockResolvedValue('first-success')
+      mockIpcRequest.mockResolvedValue('first-success')
       ;(markdownToPlainText as any).mockImplementation((str: string) => str)
 
       const message = createPastedTextExportView('dup-src', 'file:///tmp/first.txt', { preface: 'Dup:' })
@@ -516,8 +515,8 @@ describe('export', () => {
       const result = await messagesToPlainText([message])
 
       expect(result).toContain('first-success')
-      expect(window.api.fs.readText).toHaveBeenCalledTimes(1)
-      expect(window.api.fs.readText).toHaveBeenCalledWith('/tmp/first.txt')
+      expect(mockIpcRequest).toHaveBeenCalledTimes(1)
+      expect(mockIpcRequest).toHaveBeenCalledWith('file.fs.read_text', { pathOrUrl: '/tmp/first.txt' })
     })
   })
 })

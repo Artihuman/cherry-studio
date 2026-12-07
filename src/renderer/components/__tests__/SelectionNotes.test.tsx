@@ -108,7 +108,15 @@ describe('saving selected conversation text to Notes', () => {
 
   it('saves the captured passage through the native context-menu adapter', async () => {
     const popup = vi.fn().mockResolvedValue({ type: 'custom', id: 'selection.save-notes' })
-    window.api.command = { ...window.api.command, showNativePopupMenu: popup }
+    window.api.ipcApi = {
+      ...window.api.ipcApi,
+      request: async (route: string, input: any) => {
+        if (route === 'command.show_popup_menu') {
+          return { ok: true, data: await popup(input.model, input.anchor) }
+        }
+        return { ok: true, data: undefined }
+      }
+    }
     renderContent('Native menu excerpt', 'native')
     const content = screen.getByText('Native menu excerpt')
     await selectText(content)

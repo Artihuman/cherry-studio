@@ -19,6 +19,15 @@ const { NUMBER } = FormulaParser.Types
 const FormulaError = FormulaParser.FormulaError
 const IS_GREATER = (value: number, current: number): boolean => value > current
 const IS_LESS = (value: number, current: number): boolean => value < current
+const EXCEL_ERROR_CODES: ReadonlySet<string> = new Set([
+  '#DIV/0!',
+  '#N/A',
+  '#NAME?',
+  '#NULL!',
+  '#NUM!',
+  '#REF!',
+  '#VALUE!'
+])
 
 interface FormulaCollection {
   readonly data: unknown[]
@@ -63,7 +72,9 @@ function forEachFlattenedParam(params: FunctionArg[], valueType: number | null, 
 }
 
 function throwIfErrorValue(value: unknown): void {
-  if (value instanceof FormulaError) throw value
+  if (typeof value === 'string' && EXCEL_ERROR_CODES.has(value)) {
+    throw new FormulaError(value)
+  }
 }
 
 /** Flatten all arguments and collect numeric scalars only. Text, empty cells, and booleans follow Excel aggregate semantics. */

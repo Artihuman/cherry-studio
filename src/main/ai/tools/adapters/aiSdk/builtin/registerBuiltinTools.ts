@@ -10,6 +10,7 @@
  */
 
 import { registry, type ToolRegistry } from '../registry'
+import { createAndroidToolEntries } from './AndroidTools'
 import { createAutomationReplToolEntries } from './AutomationReplTools'
 import { createCanvasToolEntries } from './CanvasTool'
 import { createFsReadToolEntry } from './FsReadTool'
@@ -28,6 +29,7 @@ export function registerBuiltinTools(reg: ToolRegistry = registry): void {
   // Gated per request (see createFsReadToolEntry), and always confined to the
   // request's persisted-output allow-list — an empty list denies every read.
   for (const entry of createAutomationReplToolEntries()) reg.register(entry)
+  for (const entry of createAndroidToolEntries()) reg.register(entry)
   for (const entry of createCanvasToolEntries()) reg.register(entry)
   reg.register(createFsReadToolEntry())
   reg.register(createKbListToolEntry())

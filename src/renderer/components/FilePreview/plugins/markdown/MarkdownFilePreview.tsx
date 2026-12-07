@@ -8,6 +8,7 @@ import { FilePreviewLayout } from '@cherrystudio/file-preview/react'
 import { EmptyState } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
 import { MarkdownHostProvider, StaticMarkdown } from '@renderer/components/markdown'
+import { ipcApi } from '@renderer/ipc'
 import type { FileLocation } from '@renderer/types/fileLocation'
 import { normalizeFilePreviewPath } from '@renderer/utils/filePreview'
 import { joinPath } from '@renderer/utils/path'
@@ -187,7 +188,7 @@ export default function MarkdownFilePreview({
             : { kind: 'file', size: sourceMetadata }
         if (cancelled || loadedMetadata?.kind !== 'file') return
 
-        const content = await window.api.fs.readText(filePath)
+        const content = await ipcApi.request('file.fs.read_text', { pathOrUrl: filePath })
         if (!cancelled) {
           // A completed read resets document-derived renderer state, including failed images.
           setLoadState((current) => ({

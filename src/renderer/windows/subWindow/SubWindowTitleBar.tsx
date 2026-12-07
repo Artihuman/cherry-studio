@@ -1,8 +1,9 @@
-import { SubWindowControls } from '@renderer/components/layout/SubWindowControls'
-import { SubWindowTitle } from '@renderer/components/layout/SubWindowTitle'
-import { TITLE_BAR_HEIGHT_CLASS } from '@renderer/components/layout/titleBar'
+import { TITLE_BAR_HEIGHT_CLASS } from '@renderer/components/shell/titleBar'
 import { isLinux, isMac, isWin } from '@renderer/utils/platform'
 import { cn } from '@renderer/utils/style'
+
+import { SubWindowControls } from './SubWindowControls'
+import { SubWindowTitle } from './SubWindowTitle'
 
 /**
  * Standalone title bar shared by every detached page. It owns the OS drag region, macOS

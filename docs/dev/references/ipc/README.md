@@ -11,14 +11,14 @@ Entry point for **IpcApi** — Cherry Studio's unified, type-safe channel for RP
 
 IpcApi is the **fifth parallel subsystem** alongside BootConfig / Cache / Preference / DataApi. It does **not** absorb any of them — it collects the "business capability IPC" those four cannot cover (window/system/shell/notification/external-service/file commands).
 
-> **Status:** the framework and most business domains have shipped. `src/shared/IpcChannel.ts` still contains the DataApi/Preference/Cache transports plus legacy app, backup, file, Copilot, and small-domain channels, as well as the deliberate `Tab_MoveWindow` and Python reverse-RPC carve-outs. Retiring those remaining legacy entries, moving the transport constants under `ipc/`, and narrowing `window.electron` are still pending.
+> **Status:** the framework and all business domains have shipped (`src/main/ipc.ts` is retired, and `window.api.file.*` / `window.api.fs.*` IPC wrappers have been removed from preload, leaving only `getPathForFile`). `src/shared/IpcChannel.ts` now contains only the DataApi/Preference/Cache/IpcApi transports plus the deliberate `App_LogToMain`, `Tab_MoveWindow`, and Python reverse-RPC carve-outs. Moving the transport constants under `ipc/` and narrowing `window.electron` are still pending.
 
 ## Quick Navigation
 
 - [IpcApi Overview](./ipc-overview.md) — paradigm split (RPC vs REST), surface narrowing + direction cheat sheet, no one-way R→M, layering, the two orthogonal axes, trust boundary, `IpcContext`, error model, security
 - [IpcApi Usage](./ipc-usage.md) — add a request (schema + handler), add an event (type + `broadcast`/`send` + `useIpcOn`), three-process end-to-end examples
 - [IpcApi Schema Guide](./ipc-schema-guide.md) — route/event naming, `*RequestSchemas`/`*EventSchemas`, `IpcRoute`/`IpcEventName`, ESLint key validation
-- [IpcApi Migration Guide](./ipc-migration-guide.md) — collecting scattered `ipcMain.handle`/`this.ipcHandle`/hand-written preload per domain, the `send` work-list, escape hatch (when a channel stays out), exposure-surface audit
+- [IpcApi Migration Guide](./ipc-migration-guide.md) — collecting scattered `ipcMain.handle`/hand-written preload per domain, the `send` work-list, escape hatch (when a channel stays out), not-in-scope channels (each with its own gate), exposure-surface audit
 
 ## Boundary — When To Use Which Subsystem
 

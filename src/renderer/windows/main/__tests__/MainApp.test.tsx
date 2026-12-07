@@ -20,14 +20,14 @@ vi.mock('../privacy/PrivacyPolicyUpdateGate', () => ({
 
 const tabsProviderMock = vi.hoisted(() => ({ lastInitialDefaultTab: null as unknown }))
 
-vi.mock('@renderer/components/layout/TabsProvider', () => ({
+vi.mock('@renderer/components/shell/TabsProvider', () => ({
   TabsProvider: ({ children, initialDefaultTab }: { children: ReactNode; initialDefaultTab?: unknown }) => {
     tabsProviderMock.lastInitialDefaultTab = initialDefaultTab
     return <div data-testid="tabs-provider">{children}</div>
   }
 }))
 
-vi.mock('@renderer/components/layout/AppShell', () => ({
+vi.mock('../AppShell', () => ({
   AppShell: () => <div data-testid="app-shell">app-shell</div>
 }))
 

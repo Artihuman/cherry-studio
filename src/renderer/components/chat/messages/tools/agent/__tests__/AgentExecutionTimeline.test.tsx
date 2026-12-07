@@ -8,7 +8,7 @@ import { expect, it, vi } from 'vitest'
 import { MessagePartsScopeProvider, PartsProvider } from '@renderer/components/chat/messages/blocks/MessagePartsContext'
 import { messageProjectionService } from '@renderer/services/aiTransport'
 import type { NormalToolResponse } from '@renderer/types/mcpTool'
-import { replyParts } from '@renderer/utils/message/messagePartRows'
+import { replyParts } from '@renderer/utils/message'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
 import { SubagentStatusContext, SubagentStatusProvider } from '../../../blocks/SubagentStatusContext'

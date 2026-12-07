@@ -4,6 +4,7 @@ const { createRequire } = require('node:module')
 const path = require('path')
 
 const { readProjectBuildMetadata, replacePackagedBetterSqlite3 } = require('../linux-native/compat')
+const { writePortableMarker } = require('./portable-marker')
 
 function installComputerUseRuntime(context) {
   const platform = context.electronPlatformName
@@ -51,6 +52,7 @@ exports.installComputerUseRuntime = installComputerUseRuntime
 
 exports.default = async function (context) {
   installComputerUseRuntime(context)
+  writePortableMarker(context)
   const platform = context.packager.platform.name
   if (platform === 'windows') {
     fs.rmSync(path.join(context.appOutDir, 'LICENSE.electron.txt'), { force: true })

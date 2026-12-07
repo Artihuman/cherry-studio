@@ -15,8 +15,7 @@ import { dataApiService } from '@data/DataApiService'
 import { usePreference } from '@data/hooks/usePreference'
 import { useDataChange, useWriteInfiniteCache, useWriteInfinitePage } from '@renderer/data/hooks/useDataApi'
 import type { MessageListSelectAllPagination } from '@renderer/types/message'
-import { sharedMessageToUIMessage } from '@renderer/utils/message/messageProjection'
-import { resolveUniqueModelId } from '@renderer/utils/message/modelIdentity'
+import { sharedMessageToUIMessage, resolveUniqueModelId } from '@renderer/utils/message'
 import type {
   BranchMessage,
   BranchMessagesResponse,

@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { defaultMessageMenuConfig, type MessageListActions } from '@renderer/components/chat/messages/types'
 import { messageProjectionService } from '@renderer/services/aiTransport'
 import { exportService, getMessageTitle } from '@renderer/services/ExportService'
-import { COMPOSER_CLIPBOARD_FRAGMENT_MIME } from '@renderer/utils/message/composerClipboard'
+import { COMPOSER_CLIPBOARD_FRAGMENT_MIME } from '@renderer/utils/message'
 
 const tooltipOpenValues = vi.hoisted(() => [] as Array<boolean | undefined>)
 const readMessageAloud = vi.hoisted(() => vi.fn())

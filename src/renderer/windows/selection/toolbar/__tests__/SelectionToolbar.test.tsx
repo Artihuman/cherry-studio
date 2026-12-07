@@ -116,12 +116,6 @@ describe('SelectionToolbar actions', () => {
     mocks.actionItems = ACTION_ITEMS
     mocks.handlers.clear()
     mocks.ipcRequest.mockResolvedValue(true)
-    Object.assign(window, {
-      api: {
-        ...window.api,
-        quoteToMainWindow: mocks.quoteToMainWindow
-      }
-    })
   })
 
   it('forwards fresh selection data and fullscreen state to default actions', () => {
@@ -165,7 +159,7 @@ describe('SelectionToolbar actions', () => {
     pushSelection('bridge text')
 
     fireEvent.click(screen.getByRole('button', { name: 'Quote' }))
-    expect(mocks.quoteToMainWindow).toHaveBeenCalledWith('bridge text')
+    expect(mocks.ipcRequest).toHaveBeenCalledWith('window.main.quote', { text: 'bridge text' })
     expect(mocks.ipcRequest).toHaveBeenCalledWith('selection.hide_toolbar')
 
     mocks.ipcRequest.mockClear()

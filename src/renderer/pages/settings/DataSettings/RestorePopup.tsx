@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -11,9 +11,9 @@ import {
   DialogTitle
 } from '@cherrystudio/ui'
 import { getRestoreProgressLabelKey } from '@renderer/i18n/label'
+import { useIpcOn } from '@renderer/ipc'
 import { restore } from '@renderer/services/BackupService'
 import { createPopup, type PopupInjectedProps } from '@renderer/services/popup'
-import { IpcChannel } from '@shared/IpcChannel'
 
 type Props = PopupInjectedProps<any>
 
@@ -27,15 +27,9 @@ const PopupContainer: React.FC<Props> = ({ open, resolve }) => {
   const [progressData, setProgressData] = useState<ProgressData>()
   const { t } = useTranslation()
 
-  useEffect(() => {
-    const removeListener = window.electron.ipcRenderer.on(IpcChannel.RestoreProgress, (_, data: ProgressData) => {
-      setProgressData(data)
-    })
-
-    return () => {
-      removeListener()
-    }
-  }, [])
+  useIpcOn('backup.restore_progress', (data) => {
+    setProgressData(data)
+  })
 
   const onOk = async () => {
     await restore()

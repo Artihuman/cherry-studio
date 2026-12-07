@@ -21,6 +21,7 @@ import {
   SettingsPageHeader
 } from '@renderer/components/SettingsPrimitives'
 import { useTheme } from '@renderer/hooks/useTheme'
+import { ipcApi } from '@renderer/ipc'
 import { settingsControlClasses } from '@renderer/pages/settings/settingsStyles'
 import { cn } from '@renderer/utils/style'
 
@@ -47,7 +48,7 @@ const MarkdownExportSettings: FC = () => {
   )
 
   const handleSelectFolder = async () => {
-    const path = await window.api.file.selectFolder()
+    const path = await ipcApi.request('file.select_folder_dialog', {})
     if (path) {
       void setmarkdownExportPath(path)
     }

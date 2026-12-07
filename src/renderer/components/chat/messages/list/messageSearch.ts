@@ -2,7 +2,7 @@
 
 import { findTextMatches } from '@renderer/utils/contentSearch'
 import { markdownToPlainText } from '@renderer/utils/markdown'
-import { type MessagePartRows, messagePartsAt } from '@renderer/utils/message/messagePartRows'
+import { type MessagePartRows, messagePartsAt } from '@renderer/utils/message'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
 import { type PartEntry, projectCompletedMessageParts } from '../blocks/messagePartLayouts'

@@ -287,10 +287,13 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
 
         // 检查默认路径下是否有笔记文件
         try {
-          const entries = await window.api.file.listDirectory(defaultPath, {
-            recursive: false,
-            includeFiles: true,
-            includeDirectories: true
+          const entries = await ipcApi.request('file.list_directory', {
+            dirPath: defaultPath,
+            options: {
+              recursive: false,
+              includeFiles: true,
+              includeDirectories: true
+            }
           })
           if (!entries || entries.length === 0) {
             // 默认目录为空，提示用户需要迁移文件
@@ -451,10 +454,10 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
 
   const rollbackFileMove = useCallback(async (fromPath: string, toPath: string, nodeType: NotesTreeNode['type']) => {
     if (nodeType === 'folder') {
-      await window.api.file.moveDir(fromPath, toPath)
+      await ipcApi.request('file.move_dir', { dirPath: fromPath, newDirPath: toPath })
       return
     }
-    await window.api.file.move(fromPath, toPath)
+    await ipcApi.request('file.move', { path: fromPath, newPath: toPath })
   }, [])
 
   const syncMetadataAfterFileOperation = useCallback(
@@ -896,11 +899,11 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
           return
         }
 
-        const { safeName } = await window.api.file.checkFileName(
-          normalizedTargetParent,
-          sourceNode.name,
-          sourceNode.type === 'file'
-        )
+        const { safeName } = await ipcApi.request('file.check_file_name', {
+          dirPath: normalizedTargetParent,
+          fileName: sourceNode.name,
+          isFile: sourceNode.type === 'file'
+        })
 
         const destinationPath =
           sourceNode.type === 'file'
@@ -916,9 +919,9 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
         prepared = await prepareMutation()
 
         if (sourceNode.type === 'file') {
-          await window.api.file.move(sourceNode.externalPath, destinationPath)
+          await ipcApi.request('file.move', { path: sourceNode.externalPath, newPath: destinationPath })
         } else {
-          await window.api.file.moveDir(sourceNode.externalPath, destinationPath)
+          await ipcApi.request('file.move_dir', { dirPath: sourceNode.externalPath, newDirPath: destinationPath })
         }
 
         const metadataSynced = await syncMetadataAfterFileOperation(

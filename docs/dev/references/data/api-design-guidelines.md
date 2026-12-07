@@ -450,7 +450,7 @@ full API contract and the "do not replace pre-validation" discipline note.
 
 ## DataApi Scope & Boundaries
 
-DataApi is exclusively for **persistent business data** backed by SQLite. Operations that do not meet this criteria must use traditional IPC handlers.
+DataApi is exclusively for **persistent business data** backed by SQLite. Operations that do not meet these criteria must use an IpcApi handler or lifecycle service.
 
 ### Eligibility Criteria
 
@@ -460,7 +460,7 @@ All three conditions must be met before adding a DataApi endpoint:
 2. The data is **user-created, irreplaceable** (loss would be severe)
 3. A **database table schema** exists (or will be created) for this data
 
-If any condition is not met, use an IPC handler in `src/main/ipc.ts` or a lifecycle service instead.
+If any condition is not met, use an IpcApi handler in `src/main/ipc/handlers/` or a lifecycle service instead.
 
 Meeting all three is **necessary but not sufficient** — the operation must also satisfy the side-effect boundary below.
 

@@ -55,9 +55,11 @@ import { removeFileExtension, removeSpecialCharactersForFileName } from '@render
 import { buildFilePartsForAttachments, withComposerFilePartMeta } from '@renderer/utils/file/buildFileParts'
 import { getImageBlobFromSource } from '@renderer/utils/image'
 import { resolveSendShortcut } from '@renderer/utils/input'
-import type { ComposerAttachment } from '@renderer/utils/message/composerAttachment'
-import { createComposerFileTokenSourceId } from '@renderer/utils/message/composerFileTokenSource'
-import { canEditAssistantMessageParts } from '@renderer/utils/message/partsHelpers'
+import {
+  canEditAssistantMessageParts,
+  type ComposerAttachment,
+  createComposerFileTokenSourceId
+} from '@renderer/utils/message'
 import { isOpenAIWebSearchModel, resolveReasoningEffortForModel } from '@renderer/utils/model'
 import type { ComposerChatTarget, ComposerQueuedMessagePayload } from '@shared/ai/transport'
 import { isManagedCherryCloudModel } from '@shared/data/presets/cherryai'
@@ -1954,7 +1956,6 @@ const ChatComposerInner = ({
       }
     },
     [
-      actionsRef,
       buildQueuedPayload,
       canSteer,
       clearCurrentDraft,

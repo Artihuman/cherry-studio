@@ -1,3 +1,4 @@
+import { ipcApi } from '@renderer/ipc'
 import { matchesPinyinInitials } from '@renderer/utils/pinyin'
 import type { CreateAssistantDto } from '@shared/data/api/schemas/assistants'
 import { createUniqueModelId } from '@shared/data/types/model'
@@ -145,8 +146,11 @@ export function toCreateAssistantDtoFromCatalogPreset(preset: AssistantCatalogPr
 
 async function loadCatalogPresets(resourcesPath: string, language: string) {
   const fileName = language === 'zh-CN' ? 'agents-zh.json' : 'agents-en.json'
-  const content = await window.api.fs.read(`${resourcesPath}/data/${fileName}`, 'utf-8')
-  return normalizePresets(JSON.parse(content))
+  const content = await ipcApi.request('file.fs.read', {
+    pathOrUrl: `${resourcesPath}/data/${fileName}`,
+    encoding: 'utf-8'
+  })
+  return normalizePresets(JSON.parse(content as string))
 }
 
 export function useAssistantCatalogPresets({ enabled = true }: { enabled?: boolean } = {}) {

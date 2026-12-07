@@ -14,6 +14,7 @@
 import { type AssistantToolName, DEFAULT_ASSISTANT_TOOL_NAMES } from '@main/ai/toolApproval/assistantToolNames'
 import { CHERRY_MCP_SERVER } from '@main/ai/toolApproval/builtinToolPolicy'
 import { getAgentConfigToolKind } from '@shared/ai/agentConfigToolKind'
+import { ANDROID_TOOL_GROUP } from '@shared/ai/androidTools'
 import { BROWSER_TOOL_GROUP } from '@shared/ai/browserTools'
 import { BUILTIN_AGENT_ROLE, type BuiltinAgentRole, isProtectedBuiltinAgentRole } from '@shared/ai/builtinAgent'
 import { COMPUTER_USE_TOOL_GROUP } from '@shared/ai/computerUseTools'
@@ -161,11 +162,13 @@ export function resolveMountedMcpServers(
   {
     channelLinked,
     browserEnabled = false,
-    computerUseEnabled = false
+    computerUseEnabled = false,
+    androidEnabled = false
   }: {
     channelLinked: boolean
     browserEnabled?: boolean
     computerUseEnabled?: boolean
+    androidEnabled?: boolean
   }
 ): ReadonlySet<string> {
   const mounted = new Set<string>([CHERRY_MCP_SERVER.CHERRY_TOOLS])
@@ -178,6 +181,9 @@ export function resolveMountedMcpServers(
   if (resolveAgentCapabilities(agent).environment === 'open') {
     const automation = resolveAutomationAccess(agent, { channelLinked, browserEnabled, computerUseEnabled })
     if (automation.browser || automation.computer) mounted.add(CHERRY_MCP_SERVER.AUTOMATION)
+    if (!channelLinked && androidEnabled === true && !agent.disabledTools?.includes(ANDROID_TOOL_GROUP)) {
+      mounted.add(CHERRY_MCP_SERVER.ANDROID)
+    }
     mounted.add(CHERRY_MCP_SERVER.SKILLS)
     // Registering an MCP server writes to the user's environment, so it rides the same axis as skills.
     mounted.add(CHERRY_MCP_SERVER.MCP_MANAGER)

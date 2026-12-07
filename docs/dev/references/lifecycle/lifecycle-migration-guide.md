@@ -206,7 +206,7 @@ export class ShortcutService extends BaseService {
 
 ### Step 8: Route IPC by subsystem
 
-New business commands migrate to [IpcApi](../ipc/ipc-migration-guide.md): shared schema, thin main handler, and typed renderer call. If an infrastructure or deliberately retained legacy channel must remain on the lifecycle service, replace bare `ipcMain.handle()` / `ipcMain.on()` with `this.ipcHandle()` / `this.ipcOn()` and remove the manual unregister method:
+New business commands migrate to [IpcApi](../ipc/ipc-migration-guide.md): shared schema, thin main handler, and typed renderer call. Infrastructure or webview-guest channels that stay on the lifecycle service register natively and track their own removal, so the channel does not appear twice:
 
 ```typescript
 // OLD — channel appears twice (register + unregister)
@@ -217,18 +217,22 @@ private unregisterIpcHandlers(): void {
   ipcMain.removeHandler(IpcChannel.MyService_Action)
 }
 
-// NEW — auto-tracked, cleanup is automatic
+// NEW — native registration, removal tracked as a disposable
 private registerIpcHandlers(): void {
-  this.ipcHandle(IpcChannel.MyService_Action, (_, arg) => this.doAction(arg))
+  ipcMain.handle(IpcChannel.MyService_Action, (event, arg) => {
+    assertTrustedSender(event, IpcChannel.MyService_Action)
+    return this.doAction(arg)
+  })
+  this.registerDisposable(() => ipcMain.removeHandler(IpcChannel.MyService_Action))
 }
 // DELETE unregisterIpcHandlers() entirely
 ```
 
-Remove the `unregisterIpcHandlers()` method and its call from `onStop()`. BaseService cleans up all tracked handlers automatically after `onStop()` returns.
+Remove the `unregisterIpcHandlers()` method and its call from `onStop()`. BaseService disposes every registered cleanup after `onStop()` returns.
 
-> **Tip**: `ipcHandle()` and `ipcOn()` now return a `Disposable`, allowing manual early unregistration if needed (e.g., `const d = this.ipcHandle(...); d.dispose()`). For most services, automatic cleanup on stop is sufficient.
+> **Tip**: `registerDisposable()` returns a `Disposable`, allowing manual early unregistration if needed. For most services, automatic cleanup on stop is sufficient.
 
-**Migration caveat**: Services using `ipcMain.removeAllListeners(channel)` (e.g., CacheService) need careful review — `this.ipcOn()` tracks specific listeners and uses `removeListener()`, not `removeAllListeners()`. If other code also listens on the same channel, this is the correct behavior; if the intent was to remove all listeners, verify the migration won't leave orphans.
+**Migration caveat**: `registerDisposable(() => ipcMain.removeListener(channel, listener))` removes the specific listener that was registered, never every listener on the channel. If other code also listens on the same channel this is the correct behavior; if the intent was to remove all listeners, verify the migration won't leave orphans.
 
 ### Step 8b: Migrate recurring timers to `registerInterval`
 

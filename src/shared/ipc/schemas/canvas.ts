@@ -62,6 +62,18 @@ export const canvasRequestSchemas = {
     }),
     output: z.strictObject({ relativePath: assetRelativePath })
   }),
+  'canvas.rename': defineRoute({
+    input: z.strictObject({ workspacePath, relativePath, title: z.string().trim().min(1).max(200) }),
+    output: canvasResultSchema
+  }),
+  'canvas.duplicate': defineRoute({
+    input: z.strictObject({ workspacePath, relativePath }),
+    output: canvasResultSchema
+  }),
+  'canvas.delete': defineRoute({
+    input: z.strictObject({ workspacePath, relativePath }),
+    output: z.strictObject({ deleted: z.literal(true) })
+  }),
   'canvas.apply_patch': defineRoute({
     input: z.strictObject({
       workspacePath,

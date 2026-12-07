@@ -200,21 +200,16 @@ const readPastedTextMock = vi.fn()
 beforeEach(() => {
   MockCacheUtils.resetMocks()
   ipcRequestMock.mockReset()
-  ipcRequestMock.mockResolvedValue(undefined)
+  ipcRequestMock.mockImplementation(async (route: string, input?: { pathOrUrl?: string }) => {
+    if (route === 'file.fs.read_text') {
+      return readPastedTextMock(input?.pathOrUrl)
+    }
+    return undefined
+  })
   imagePreviewShowMock.mockReset()
   imagePreviewShowMock.mockResolvedValue(undefined)
   readPastedTextMock.mockReset()
   readPastedTextMock.mockResolvedValue('第一段粘贴文本\n第二段粘贴文本')
-  Object.defineProperty(window, 'api', {
-    value: {
-      ...window.api,
-      fs: {
-        ...window.api?.fs,
-        readText: readPastedTextMock
-      }
-    },
-    configurable: true
-  })
 })
 
 const promptVariableToken: PromptVariableComposerInputToken = {

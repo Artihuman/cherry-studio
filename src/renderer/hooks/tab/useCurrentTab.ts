@@ -8,7 +8,7 @@ import { useOptionalTabsContext } from './useTabsContext'
  * Provides the id of the tab that owns the content rendered beneath it.
  *
  * All non-dormant tabs mount simultaneously (React 19 `Activity` keep-alive in
- * {@link import('../../components/layout/TabRouter').TabRouter}), so a page cannot
+ * {@link import('../../components/shell/TabRouter').TabRouter}), so a page cannot
  * rely on `useTabs().activeTab` to identify itself — that points at the globally
  * active tab. A page reads its OWN id from here.
  */

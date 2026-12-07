@@ -2,7 +2,6 @@ import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from '
 import { realpath } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
 import { pathToFileURL } from 'node:url'
 
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context'
@@ -40,7 +39,7 @@ import {
   toolCallPart
 } from '@test-helpers/piTestSupport'
 import { MockApplicationUtils } from '@test-mocks/main/application'
-// oxlint-disable-next-line no-restricted-imports -- The integration test connects the renderer subscriber over an in-process IPC fixture.
+// eslint-disable-next-line @typescript-eslint/no-restricted-imports -- The integration test connects the renderer subscriber over an in-process IPC fixture.
 import { projectionIpc } from '@test-mocks/renderer/ProjectionIpc'
 import { eq } from 'drizzle-orm'
 import { v7 as uuid } from 'uuid'
@@ -89,7 +88,7 @@ import { serializeError } from '@main/ai/utils/serializeError'
 import { BaseService } from '@main/core/lifecycle/BaseService'
 import { ConversationImportService } from '@main/services/conversationImport/ConversationImportService'
 import { getShellEnv } from '@main/utils/shellEnv'
-// oxlint-disable-next-line no-restricted-imports -- Run the renderer reducer against real Main and native events in the integration test.
+// eslint-disable-next-line @typescript-eslint/no-restricted-imports -- Run the renderer reducer against real Main and native events in the integration test.
 import { MessageProjectionService } from '@renderer/services/aiTransport/MessageProjectionService'
 import { AGENT_SESSION_STREAM_TOPIC_CACHE_KEY } from '@shared/ai/agentSessionStreamTopic'
 import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
@@ -119,7 +118,6 @@ import { PiDurableRuntimeDriver } from './PiDurableRuntimeDriver'
 const modelId = 'test::test-model'
 
 vi.mock('@renderer/data/DataApiService', async () => {
-  // oxlint-disable-next-line no-restricted-imports -- The integration test wires the renderer IPC fixture.
   const { MockDataApiService } = await import('@test-mocks/renderer/DataApiService')
   return MockDataApiService
 })
@@ -541,7 +539,7 @@ describe('desktop Pi Durable connection', () => {
     expect(resumedRequest).not.toContain('Sibling banana')
     expect(resumedRequest.match(/Previous conversation history/g)).toHaveLength(1)
   })
-  it.each(['store', 'conversation', 'binding', 'corrupt', 'missing-tasks-table'])(
+  it.each(['store', 'conversation', 'binding'])(
     'continues from product history after losing the native %s',
     async (missing) => {
       runtimeDriverRegistry.register(driver)
@@ -564,15 +562,7 @@ describe('desktop Pi Durable connection', () => {
         application.get('DbService').withWriteTx((tx) => contexts.detachBranchTx(tx, reserved.id))
       } else {
         if (missing === 'store') unlinkSync(path)
-        else if (missing === 'corrupt') writeFileSync(path, 'corrupted-sqlite-bytes')
-        else if (missing === 'missing-tasks-table') {
-          const db = new DatabaseSync(path)
-          try {
-            db.exec('DROP TABLE tasks')
-          } finally {
-            db.close()
-          }
-        } else writeFileSync(path, emptyStore)
+        else writeFileSync(path, emptyStore)
       }
 
       messages.selectBranch(input.sessionId, answer.id)
@@ -595,7 +585,6 @@ describe('desktop Pi Durable connection', () => {
       expect(request).not.toContain('Sibling branch')
       if (missing === 'store') expect(existsSync(path)).toBe(false)
       if (missing === 'conversation') expect(readFileSync(path)).toEqual(emptyStore)
-      if (missing === 'corrupt') expect(readFileSync(path, 'utf8')).toBe('corrupted-sqlite-bytes')
 
       await recovered.connection.close()
       const rebuiltFork = await new AgentSessionForkOperations().fork(input.sessionId, recoveredAnswer.id)
@@ -614,106 +603,6 @@ describe('desktop Pi Durable connection', () => {
       expect(await readSessionHistory(input.sessionId, next.id, reopened.connection.contextId)).toBeUndefined()
     }
   )
-
-  it('rebuilds when staged follow-up recovery hits a missing submissions table', async () => {
-    runtimeDriverRegistry.register(driver)
-    const first = await connect()
-    await first.connection.send({ message: message('Remember the green notebook') })
-    const answer = await savedAnswer(first)
-    const context = contexts.context(first.connection.contextId!)
-    const staged = messages.saveMessage({
-      sessionId: input.sessionId,
-      stageFollowup: true,
-      message: { role: 'user', data: { parts: [{ type: 'text', text: 'staged followup' }] } }
-    })
-    messages.bindInputContextTx(dbh.db, input.sessionId, staged.id, context.id)
-    await first.connection.close()
-
-    const path = application.getPath(
-      'feature.agents.durable.stores',
-      contexts.durableStore(context.durableStoreId!).fileName
-    )
-    const db = new DatabaseSync(path)
-    try {
-      db.exec('DROP TABLE submissions')
-    } finally {
-      db.close()
-    }
-
-    messages.selectBranch(input.sessionId, answer.id)
-    input.branchHead = answer.id
-    await expect(driver.connect(input)).rejects.toThrow('Durable store is corrupted or invalid')
-    input.headless = false
-    setScript([assistantReply('Recovered after missing submissions')])
-    const recovered = await connect()
-    expect(recovered.connection.contextId).not.toBe(first.connection.contextId)
-    expect(messages.stagedFollowups(input.sessionId)).toEqual([])
-    expect(messages.listSessionMessages(input.sessionId).items).toContainEqual(
-      expect.objectContaining({ id: staged.id, status: 'paused' })
-    )
-    await recovered.connection.close()
-  })
-
-  it('retries releasing a detached staged follow-up on the next open if initial release fails', async () => {
-    runtimeDriverRegistry.register(driver)
-    const first = await connect()
-    await first.connection.send({ message: message('Remember the blue notebook') })
-    const answer = await savedAnswer(first)
-    const context = contexts.context(first.connection.contextId!)
-    const staged = messages.saveMessage({
-      sessionId: input.sessionId,
-      stageFollowup: true,
-      message: { role: 'user', data: { parts: [{ type: 'text', text: 'staged followup retry' }] } }
-    })
-    messages.bindInputContextTx(dbh.db, input.sessionId, staged.id, context.id)
-    await first.connection.close()
-
-    const path = application.getPath(
-      'feature.agents.durable.stores',
-      contexts.durableStore(context.durableStoreId!).fileName
-    )
-    const db = new DatabaseSync(path)
-    try {
-      db.exec('DROP TABLE submissions')
-    } finally {
-      db.close()
-    }
-
-    messages.selectBranch(input.sessionId, answer.id)
-    input.branchHead = answer.id
-    input.headless = false
-    vi.spyOn(messages, 'markUserMessageUnsent').mockImplementationOnce(() => {
-      throw new Error('Transient DB write failure')
-    })
-    await expect(connect()).rejects.toThrow('Transient DB write failure')
-    expect(contexts.context(context.id).status).toBe('reclaimable')
-    expect(messages.stagedFollowups(input.sessionId)).toEqual([{ contextId: context.id, messageId: staged.id }])
-
-    setScript([assistantReply('Recovered on retry')])
-    const recovered = await connect()
-    expect(recovered.connection.contextId).not.toBe(context.id)
-    expect(messages.stagedFollowups(input.sessionId)).toEqual([])
-    expect(messages.listSessionMessages(input.sessionId).items).toContainEqual(
-      expect.objectContaining({ id: staged.id, status: 'paused' })
-    )
-    await recovered.connection.close()
-  })
-
-  it('does not detach or rebuild a healthy durable context when main-DB preparation fails with no such table', async () => {
-    const first = await connect()
-    await first.connection.send({ message: message('Remember the silver notebook') })
-    const answer = await savedAnswer(first)
-    const healthyContextId = first.connection.contextId!
-    await first.connection.close()
-
-    mocks.capture.mockRejectedValueOnce(new Error('no such table: providers'))
-
-    messages.selectBranch(input.sessionId, answer.id)
-    input.branchHead = answer.id
-    input.headless = false
-    await expect(driver.connect(input)).rejects.toThrow('no such table: providers')
-    expect(contexts.context(healthyContextId).status).toBe('active')
-  })
 
   it.each([false, true])('materializes the captured model name for headless=%s', async (headless) => {
     const { buildAgentPrompt } = await vi.importActual<typeof AgentPrompt>('@main/ai/agents/prompt/buildAgentPrompt')

@@ -22,13 +22,6 @@ import { isLinux } from '@renderer/utils/platform'
 const logger = loggerService.withContext('ComputerUseSettings')
 const PERMISSION_KEY = 'computer_use.get_permission_status'
 
-const permissionStatusKeys = {
-  denied: 'settings.computerUse.status.denied',
-  granted: 'settings.computerUse.status.granted',
-  unavailable: 'settings.computerUse.status.unavailable',
-  unknown: 'settings.computerUse.status.unknown'
-}
-
 export function ComputerUseSettings() {
   const { t } = useTranslation()
   const [approvedApps] = usePreference('app.computer_use.approved_apps')
@@ -166,12 +159,7 @@ export function ComputerUseSettings() {
             {data.permissions.map((permission, index) => {
               const id = permission.id
               const known = id === 'accessibility' || id === 'screenRecording'
-              const label =
-                id === 'accessibility'
-                  ? t('settings.computerUse.accessibility')
-                  : id === 'screenRecording'
-                    ? t('settings.computerUse.screenRecording')
-                    : permission.label
+              const label = known ? t(`settings.computerUse.${id}`) : permission.label
               return (
                 <Fragment key={id}>
                   {index > 0 && <SettingDivider />}
@@ -179,7 +167,9 @@ export function ComputerUseSettings() {
                     <div className="min-w-0 flex-1">
                       <SettingRowTitle>{label}</SettingRowTitle>
                       <SettingDescription className="mt-1">
-                        {t(permissionStatusKeys[permission.status === 'notDetermined' ? 'unknown' : permission.status])}
+                        {t(
+                          `settings.computerUse.status.${permission.status === 'notDetermined' ? 'unknown' : permission.status}`
+                        )}
                       </SettingDescription>
                     </div>
                     {known &&

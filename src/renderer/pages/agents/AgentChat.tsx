@@ -48,9 +48,10 @@ import type { GetAgentResponse } from '@renderer/types/agent'
 import type { ConversationCenterSlot, PaneManualToggleSignal } from '@renderer/types/conversationLayout'
 import type { Citation } from '@renderer/types/message'
 import { getAgentAvatarFromConfiguration } from '@renderer/utils/agent'
-import type { MessagePartRows } from '@renderer/utils/message/messagePartRows'
+import type { MessagePartRows } from '@renderer/utils/message'
 import { cn } from '@renderer/utils/style'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
+import { ANDROID_TOOL_GROUP } from '@shared/ai/androidTools'
 import { BROWSER_TOOL_GROUP } from '@shared/ai/browserTools'
 import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
 import { getLocalAgentProtocol } from '@shared/ai/localAgent'
@@ -472,6 +473,7 @@ const AgentChat = ({
         {resourcePaneCount && <ResourcePaneCountButton {...resourcePaneCount} />}
         <AgentRightPane.Shortcuts
           browserEnabled={!!activeAgent && !activeAgent.disabledTools?.includes(BROWSER_TOOL_GROUP)}
+          androidEnabled={!!activeAgent && !activeAgent.disabledTools?.includes(ANDROID_TOOL_GROUP)}
         />
       </>
     ) : undefined

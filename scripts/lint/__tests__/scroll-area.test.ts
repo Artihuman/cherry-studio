@@ -1,17 +1,16 @@
-import { fileURLToPath } from 'node:url'
-
+import { Linter } from 'eslint'
 import { describe, expect, it } from 'vitest'
 
-import { lintFixture } from './lint-fixture'
+import plugin from '../scroll-area.mjs'
 
-function lint(source: string, filename = 'example.tsx') {
-  return lintFixture(source, filename, {
-    jsPlugins: [fileURLToPath(new URL('../scroll-area.mjs', import.meta.url))],
-    rules: {
-      'cherry-scroll-area/no-container-padding': 'error'
-    }
+function lint(source: string) {
+  return new Linter().verify(source, {
+    languageOptions: { ecmaVersion: 'latest', sourceType: 'module', parserOptions: { ecmaFeatures: { jsx: true } } },
+    plugins: { 'cherry-scroll-area': plugin },
+    rules: { 'cherry-scroll-area/no-container-padding': 'error' }
   })
 }
+
 const named = 'import { ScrollArea } from "@cherrystudio/ui";'
 
 describe('ScrollArea content padding ownership', () => {

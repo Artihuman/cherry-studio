@@ -30,6 +30,7 @@ import type { ArchiveSchemas } from './archives'
 import type { ArtifactSchemas } from './artifacts'
 import type { AssistantSchemas } from './assistants'
 import type { BrowserVisitSchemas } from './browserVisits'
+import type { CanvasSchemas } from './canvases'
 import type { DiagnosticReportSchemas } from './diagnosticReports'
 import type { FileSchemas } from './files'
 import type { GroupSchemas } from './groups'
@@ -65,6 +66,7 @@ import type { TranslateSchemas } from './translate'
  */
 export type ApiSchemas = AssertValidSchemas<
   BrowserVisitSchemas &
+    CanvasSchemas &
     ApiGatewayPairedDeviceSchemas &
     TopicSchemas &
     MessageSchemas &

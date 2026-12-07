@@ -8,6 +8,7 @@ vi.mock('@renderer/i18n/resolver', () => ({
         'common.chat': '聊天',
         'agent.session.group.conversation': '对话',
         'agent.sidebar_title': '任务',
+        'agent.preview_pane.canvas.board': '画布',
         'title.work': '工作',
         'title.paintings': '绘画',
         'title.translate': '翻译',
@@ -36,6 +37,12 @@ describe('routeTitle', () => {
     expect(getRouteTitleKey('/app/api-gateway')).toBe('code.api_gateway.title')
     expect(getDefaultRouteTitle('/app/api-gateway')).toBe('统一网关')
     expect(isTopLevelRoute('/app/api-gateway')).toBe(true)
+  })
+
+  it('localizes the canvas tab title', () => {
+    expect(getRouteTitleKey('/app/canvas')).toBe('agent.preview_pane.canvas.board')
+    expect(getDefaultRouteTitle('/app/canvas')).toBe('画布')
+    expect(isTopLevelRoute('/app/canvas')).toBe(true)
   })
 
   describe('getDefaultRouteTitle', () => {

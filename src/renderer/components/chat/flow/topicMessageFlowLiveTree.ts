@@ -1,4 +1,4 @@
-import { type MessagePartRows, messagePartsAt } from '@renderer/utils/message/messagePartRows'
+import { type MessagePartRows, messagePartsAt } from '@renderer/utils/message'
 import type {
   CherryMessagePart,
   CherryUIMessage,

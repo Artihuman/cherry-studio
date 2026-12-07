@@ -73,10 +73,10 @@ async function renderSubWindowAppShell({
   vi.doMock('@renderer/components/chat/shell/WindowFrameContext', () => ({
     WindowFrameProvider: ({ children }: { children: ReactNode }) => <>{children}</>
   }))
-  vi.doMock('@renderer/components/layout/SubWindowControls', () => ({
+  vi.doMock('../SubWindowControls', () => ({
     SubWindowControls: () => <div data-testid="sub-window-controls" />
   }))
-  vi.doMock('@renderer/components/layout/SubWindowTitle', () => ({
+  vi.doMock('../SubWindowTitle', () => ({
     SubWindowTitle: () => <div data-testid="sub-window-title" />
   }))
   vi.doMock('@renderer/components/WindowControls', () => ({
@@ -87,7 +87,7 @@ async function renderSubWindowAppShell({
       <header data-testid="sub-window-title-bar" data-fullscreen={String(isFullscreen)} />
     )
   }))
-  vi.doMock('@renderer/components/layout/TabRouter', () => ({
+  vi.doMock('@renderer/components/shell/TabRouter', () => ({
     TabRouter: () => <section data-testid="tab-router" />
   }))
   vi.doMock('@renderer/components/MiniApp/MiniAppTabsPool', () => ({

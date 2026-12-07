@@ -1,8 +1,13 @@
-import type { ExportableMessage } from '@renderer/types/messageExport'
+import { ipcApi } from '@renderer/ipc'
+import { type ExportableMessage } from '@renderer/types/messageExport'
 import { markdownToPlainText } from '@renderer/utils/markdown'
-import { readComposerFileTokenSourceIdFromTokenId } from '@renderer/utils/message/composerFileTokenSource'
-import { getComposerTextFromMessage, getComposerTokenClipboardText } from '@renderer/utils/message/composerTokens'
-import { getNamingTextContent, getToolCitationExport } from '@renderer/utils/message/find'
+import {
+  readComposerFileTokenSourceIdFromTokenId,
+  getComposerTextFromMessage,
+  getComposerTokenClipboardText,
+  getNamingTextContent,
+  getToolCitationExport
+} from '@renderer/utils/message'
 import type { ComposerMessageToken } from '@shared/data/types/uiParts'
 import { readCherryMeta } from '@shared/data/types/uiParts'
 import { tryFileUrlToPath } from '@shared/utils/file'
@@ -131,7 +136,7 @@ async function readPastedTextFileContents(messages: readonly ExportableMessage[]
     [...candidatesBySourceId].map(async ([sourceId, paths]) => {
       for (const path of paths) {
         try {
-          contents.set(sourceId, await window.api.fs.readText(path))
+          contents.set(sourceId, await ipcApi.request('file.fs.read_text', { pathOrUrl: path }))
           return
         } catch {
           // Leave the token's display label as the copy output for this file.

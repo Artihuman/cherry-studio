@@ -3,6 +3,7 @@ import type { Editor } from '@tiptap/core'
 import { Selection, TextSelection } from '@tiptap/pm/state'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { ipcApi } from '@renderer/ipc'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 
 vi.mock('@renderer/hooks/useCodeStyle', () => ({
@@ -14,6 +15,7 @@ import { useRichEditor } from '../useRichEditor'
 // Tiptap defers editor destruction; finish it before JSDOM tears down window listeners.
 afterEach(async () => {
   cleanup()
+  vi.restoreAllMocks()
   await new Promise((resolve) => setTimeout(resolve, 1))
 })
 
@@ -110,10 +112,7 @@ const typeText = (editor: Editor, text: string) => {
 }
 
 beforeEach(() => {
-  Object.assign(window.api.file, {
-    createInternalEntry: vi.fn(),
-    getPhysicalPath: vi.fn()
-  })
+  vi.spyOn(ipcApi, 'request')
 })
 
 describe('useRichEditor autoFocus', () => {
@@ -173,12 +172,19 @@ describe('useRichEditor markdown paste', () => {
     ['/tmp/notes )private/paste.png', 'file:///tmp/notes%20%29private/paste.png'],
     ['C:\\Notes Folder\\paste #1.png', 'file:///C:/Notes%20Folder/paste%20%231.png']
   ])('reopens a pasted managed image stored at %s', async (path, url) => {
-    vi.mocked(window.api.file.createInternalEntry).mockResolvedValue({
-      id: 'entry-1',
-      name: 'Pasted Image',
-      ext: 'png'
-    } as never)
-    vi.mocked(window.api.file.getPhysicalPath).mockResolvedValue(AbsoluteFilePathSchema.parse(path))
+    vi.mocked(ipcApi.request).mockImplementation(async (route) => {
+      if (route === 'file.create_internal_entry') {
+        return {
+          id: 'entry-1',
+          name: 'Pasted Image',
+          ext: 'png'
+        } as never
+      }
+      if (route === 'file.get_physical_path') {
+        return AbsoluteFilePathSchema.parse(path) as never
+      }
+      throw new Error(`Unexpected ipcApi.request route: ${route}`)
+    })
 
     const onChange = vi.fn<(markdown: string) => void>()
     const { result, unmount } = renderHook(() => useRichEditor({ initialContent: '', autoFocus: false, onChange }))
@@ -196,7 +202,8 @@ describe('useRichEditor markdown paste', () => {
     expect(getEditor(reopened.result).getJSON().content).toContainEqual(
       expect.objectContaining({ type: 'image', attrs: expect.objectContaining({ src: url }) })
     )
-    expect(window.api.file.createInternalEntry).toHaveBeenCalledWith(
+    expect(ipcApi.request).toHaveBeenCalledWith(
+      'file.create_internal_entry',
       expect.objectContaining({ source: 'bytes', cleanupPolicy: 'manual' })
     )
   })
@@ -211,7 +218,7 @@ describe('useRichEditor markdown paste', () => {
       await new Promise((resolve) => setTimeout(resolve, 0))
     })
 
-    expect(window.api.file.createInternalEntry).not.toHaveBeenCalled()
+    expect(ipcApi.request).not.toHaveBeenCalledWith('file.create_internal_entry', expect.anything())
     expect(
       getEditor(result)
         .getJSON()
@@ -223,7 +230,7 @@ describe('useRichEditor markdown paste', () => {
       await new Promise((resolve) => setTimeout(resolve, 0))
     })
 
-    expect(window.api.file.createInternalEntry).not.toHaveBeenCalled()
+    expect(ipcApi.request).not.toHaveBeenCalledWith('file.create_internal_entry', expect.anything())
     expect(
       getEditor(result)
         .getJSON()
@@ -247,7 +254,7 @@ describe('useRichEditor markdown paste', () => {
       await new Promise((resolve) => setTimeout(resolve, 0))
     })
 
-    expect(window.api.file.createInternalEntry).not.toHaveBeenCalled()
+    expect(ipcApi.request).not.toHaveBeenCalledWith('file.create_internal_entry', expect.anything())
     expect(countImageNodes(getEditor(result))).toBe(0)
     expect(getEditor(result).getText()).toContain('plain caption')
     expect(getEditor(result).getText()).toContain('item caption')

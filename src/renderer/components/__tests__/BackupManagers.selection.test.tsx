@@ -11,25 +11,25 @@ import { WebdavBackupManager } from '../WebdavBackupManager'
 
 vi.unmock('@cherrystudio/ui')
 
-const originalBackup = window.api.backup
+const originalIpcApi = window.api.ipcApi
 afterEach(() => {
-  Object.assign(window.api, { backup: originalBackup })
+  Object.assign(window.api, { ipcApi: originalIpcApi })
 })
 
 it.each([
   [
-    'listLocalBackupFiles',
-    'deleteLocalBackupFile',
+    'backup.local.list',
+    'backup.local.delete',
     () => <LocalBackupManager visible onClose={vi.fn()} localBackupDir="/backups" />
   ],
   [
-    'listWebdavFiles',
-    'deleteWebdavFile',
+    'backup.webdav.list',
+    'backup.webdav.delete',
     () => <WebdavBackupManager visible onClose={vi.fn()} webdavConfig={{ webdavHost: 'https://example.com' }} />
   ],
   [
-    'listS3Files',
-    'deleteS3File',
+    'backup.s3.list',
+    'backup.s3.delete',
     () => (
       <S3BackupManager
         visible
@@ -51,15 +51,20 @@ it.each([
     modifiedTime: '2026-01-05T10:00:00Z',
     size: 128
   }))
+  const listFiles = vi.fn().mockResolvedValueOnce(files).mockResolvedValueOnce(files.slice(1)).mockResolvedValue([])
   const deleteFile = vi
     .fn()
     .mockResolvedValueOnce(true)
     .mockRejectedValueOnce(new Error('Storage unavailable'))
     .mockResolvedValueOnce(true)
   Object.assign(window.api, {
-    backup: {
-      [list]: vi.fn().mockResolvedValueOnce(files).mockResolvedValueOnce(files.slice(1)).mockResolvedValue([]),
-      [remove]: deleteFile
+    ipcApi: {
+      ...originalIpcApi,
+      request: async (route: string, input: { fileName?: string }) => {
+        if (route === list) return { ok: true, data: await listFiles(input) }
+        if (route === remove) return { ok: true, data: await deleteFile(input.fileName) }
+        return { ok: true, data: undefined }
+      }
     }
   })
   vi.mocked(popup.confirm).mockResolvedValueOnce(true).mockResolvedValueOnce(true)

@@ -14,10 +14,10 @@ vi.mock('@renderer/utils/platform', () => ({
   },
   isLinux: false
 }))
-vi.mock('@renderer/components/layout/SubWindowControls', () => ({
+vi.mock('../SubWindowControls', () => ({
   SubWindowControls: () => <div data-testid="sub-window-controls" />
 }))
-vi.mock('@renderer/components/layout/SubWindowTitle', () => ({
+vi.mock('../SubWindowTitle', () => ({
   SubWindowTitle: () => <div data-testid="sub-window-title" />
 }))
 

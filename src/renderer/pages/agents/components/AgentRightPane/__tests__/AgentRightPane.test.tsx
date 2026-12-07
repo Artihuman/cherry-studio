@@ -515,6 +515,7 @@ import { AgentRightPane, AgentTaskProgressCapsule, useAgentRightPaneActions } fr
 
 const defaultPreferenceImplementation = mockUsePreference.getMockImplementation()!
 let browserOpenListener: (payload: EventPayload<'browser.pane.open_requested'>) => void
+let canvasChangedListener: (payload: EventPayload<'canvas.changed'>) => void
 
 type TestAgentRightPaneProps = ComponentProps<typeof AgentRightPane.Scope>
 
@@ -737,6 +738,7 @@ describe('AgentRightPane', () => {
     MockUsePreferenceUtils.setPreferenceValue('app.browser.auto_open_panel', true)
     vi.spyOn(window.api.ipcApi, 'on').mockImplementation((event, listener) => {
       if (event === 'browser.pane.open_requested') browserOpenListener = listener
+      if (event === 'canvas.changed') canvasChangedListener = listener
       return vi.fn()
     })
     // Leaving a dirty file saves first; the leave-dialog flows below need that save to fail, synchronously.
@@ -778,7 +780,8 @@ describe('AgentRightPane', () => {
     useDirectoryTreeMock.mockImplementation(() => systemFileTreeState)
     useArtifactFileTreeModelMock.mockImplementation(() => ({
       hasLoaded: fileTreeModelState.hasLoaded,
-      nodeById: fileTreeModelState.nodeById
+      nodeById: fileTreeModelState.nodeById,
+      refresh: vi.fn().mockResolvedValue(undefined)
     }))
   })
 
@@ -1333,7 +1336,7 @@ describe('AgentRightPane', () => {
   it('opens an HTML artifact in the browser instead of the file preview', () => {
     MockUsePreferenceUtils.mockPreferenceReturn('app.browser.auto_open_panel', false)
     resolveArtifactPaneFileSelectionMock.mockReturnValue({
-      workspacePath: '/workspace',
+      workspacePath: '/workspace' as AbsoluteFilePath,
       filePath: 'index.html'
     })
 
@@ -1355,7 +1358,7 @@ describe('AgentRightPane', () => {
     const part = createPreviewToolPart('bash-existing-inline', 'Bash', 'Ready at http://localhost:6700/')
     const message = createPreviewMessage('m-existing-inline', [part])
     resolveArtifactPaneFileSelectionMock.mockReturnValue({
-      workspacePath: '/workspace',
+      workspacePath: '/workspace' as AbsoluteFilePath,
       filePath: 'artifact.html'
     })
 
@@ -3235,12 +3238,8 @@ describe('AgentRightPane', () => {
         return (
           <>
             <output aria-label="active session">{session}</output>
-            <button type="button" onClick={() => requestNavigation?.(() => setSession('B'))}>
-              Session B
-            </button>
-            <button type="button" onClick={() => setSession('C')}>
-              Session C
-            </button>
+            <button onClick={() => requestNavigation?.(() => setSession('B'))}>Session B</button>
+            <button onClick={() => setSession('C')}>Session C</button>
             <TestAgentRightPane
               defaultOpen
               sessionId={session}
@@ -3402,6 +3401,108 @@ describe('AgentRightPane', () => {
 
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(screen.queryByTestId('artifact-file-preview-overlay')).toBeNull()
+  })
+
+  it('creates and opens a canvas file from the artifact pane', async () => {
+    const user = userEvent.setup()
+    const refresh = vi.fn().mockResolvedValue(undefined)
+    const createdPath = '/workspace/canvas-12345678-1234-1234-1234-123456789abc.canvas.json'
+    ipcRequestMock.mockImplementation(async (route: string) => {
+      if (route === 'canvas.create') {
+        return {
+          id: '12345678-1234-1234-1234-123456789abc',
+          workspacePath: '/workspace' as AbsoluteFilePath,
+          relativePath: createdPath.slice('/workspace/'.length),
+          absolutePath: createdPath as AbsoluteFilePath,
+          revision: 0,
+          document: {
+            kind: 'cherry-canvas',
+            schemaVersion: 1,
+            revision: 0,
+            width: 1200,
+            height: 800,
+            items: []
+          },
+          mirrorPending: false
+        }
+      }
+      return {
+        kind: 'file',
+        type: 'text',
+        size: 1,
+        createdAt: 1,
+        modifiedAt: 1,
+        mime: 'text/plain'
+      }
+    })
+    useArtifactFileTreeModelMock.mockImplementation(() => ({
+      hasLoaded: false,
+      nodeById: new Map(),
+      refresh
+    }))
+    resolveArtifactPaneFileSelectionMock.mockImplementation((_workspacePath: string, path: string) => ({
+      workspacePath: '/workspace' as AbsoluteFilePath,
+      filePath: path
+    }))
+    render(
+      <TestAgentRightPane
+        defaultOpen
+        sessionId="session-a"
+        workspacePath="/workspace"
+        messages={[]}
+        partsByMessageId={{}}>
+        <AgentRightPane.Viewport />
+      </TestAgentRightPane>
+    )
+
+    await user.click(screen.getByRole('button', { name: 'agent.preview_pane.canvas.new' }))
+
+    await waitFor(() => expect(ipcRequestMock).toHaveBeenCalledWith('canvas.create', { workspacePath: '/workspace' }))
+    expect(refresh).toHaveBeenCalled()
+    await waitFor(() =>
+      expect(screen.getByTestId('artifact-file-preview-overlay')).toHaveTextContent(
+        /canvas-[\da-f-]{36}\.canvas\.json/u
+      )
+    )
+  })
+
+  it('opens a canvas changed by an Agent conversation', async () => {
+    resolveArtifactPaneFileSelectionMock.mockImplementation((_workspacePath: string, path: string) => ({
+      workspacePath: '/workspace',
+      filePath: path
+    }))
+    render(
+      <TestAgentRightPane
+        defaultOpen
+        sessionId="session-a"
+        workspacePath="/workspace"
+        messages={[]}
+        partsByMessageId={{}}>
+        <AgentRightPane.Viewport />
+      </TestAgentRightPane>
+    )
+
+    act(() =>
+      canvasChangedListener({
+        id: '12345678-1234-1234-1234-123456789abc',
+        workspacePath: '/workspace' as AbsoluteFilePath,
+        relativePath: 'conversation.canvas.json',
+        absolutePath: '/workspace/conversation.canvas.json' as AbsoluteFilePath,
+        revision: 1,
+        document: {
+          kind: 'cherry-canvas',
+          schemaVersion: 1,
+          revision: 1,
+          width: 1200,
+          height: 800,
+          items: []
+        },
+        mirrorPending: false,
+        source: 'agent'
+      })
+    )
+
+    expect(await screen.findByTestId('artifact-file-preview-overlay')).toHaveTextContent('conversation.canvas.json')
   })
 
   it('keeps a newer artifact when a pending attachment metadata response arrives later', async () => {

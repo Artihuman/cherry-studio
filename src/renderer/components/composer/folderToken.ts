@@ -1,5 +1,5 @@
 import { getPathBasename } from '@renderer/components/chat/panes/artifactPanePath'
-import { createComposerSecureRandomId } from '@renderer/utils/message/composerFileTokenSource'
+import { createComposerSecureRandomId } from '@renderer/utils/message'
 
 import type { ComposerDraftToken } from './tokens'
 

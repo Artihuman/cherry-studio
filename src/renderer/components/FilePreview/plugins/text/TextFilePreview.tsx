@@ -7,6 +7,7 @@ import { useTranslation } from 'react-i18next'
 import { FilePreviewLayout } from '@cherrystudio/file-preview/react'
 import { EmptyState } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
+import { ipcApi } from '@renderer/ipc'
 import { FILE_EDIT_MAX_SIZE_BYTES } from '@shared/types/file'
 
 import type { FilePreviewPluginProps } from '../../types'
@@ -143,7 +144,7 @@ export default function TextFilePreview({
           return
         }
 
-        const content = await window.api.fs.readText(filePath)
+        const content = await ipcApi.request('file.fs.read_text', { pathOrUrl: filePath })
         if (!cancelled) setLoadState({ status: 'ready', content })
       } catch (error) {
         if (cancelled) return

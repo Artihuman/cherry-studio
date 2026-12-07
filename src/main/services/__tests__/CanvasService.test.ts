@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
@@ -9,9 +9,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { application } from '@application'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { canvasTable } from '@data/db/schemas/canvas'
+import { agentSessionService } from '@data/services/AgentSessionService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { canvasService } from '@main/services/CanvasService'
-import { parseCanvasDocument } from '@shared/types/canvas'
+import { createEmptyCanvasDocument, parseCanvasDocument, serializeCanvasDocument } from '@shared/types/canvas'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 
 describe('CanvasService', () => {
@@ -103,6 +104,41 @@ describe('CanvasService', () => {
     expect(patched.document.items).toHaveLength(1)
     expect(broadcast).toHaveBeenCalledTimes(1)
     expect(broadcast).toHaveBeenCalledWith('canvas.changed', expect.objectContaining({ source: 'agent', revision: 1 }))
+  })
+
+  it('applies only one of two concurrent patches that share a baseRevision', async () => {
+    const created = await canvasService.create(AbsoluteFilePathSchema.parse(workspacePath))
+    broadcast.mockClear()
+
+    const patch = (id: string) =>
+      canvasService.applyPatch(
+        {
+          workspacePath: created.workspacePath,
+          relativePath: created.relativePath,
+          baseRevision: 0,
+          operations: [{ op: 'add', item: { id, type: 'rectangle', x: 20, y: 20, width: 100, height: 80 } }]
+        },
+        'agent'
+      )
+
+    // Both requests read revision 0 before either commits. CAS on the shared
+    // baseline must let exactly one land; the loser fails without a second write.
+    const results = await Promise.allSettled([patch('first'), patch('second')])
+    const fulfilled = results.filter((result) => result.status === 'fulfilled')
+    const rejected = results.filter((result) => result.status === 'rejected') as PromiseRejectedResult[]
+
+    expect(fulfilled).toHaveLength(1)
+    expect(rejected).toHaveLength(1)
+    expect(['CANVAS_FILE_CONFLICT', 'CANVAS_REVISION_CONFLICT']).toContain(rejected[0].reason?.code)
+
+    const stored = parseCanvasDocument(await readFile(created.absolutePath, 'utf8'))
+    expect(stored.ok).toBe(true)
+    if (!stored.ok) return
+    // Exactly one item committed, so no lost update and no double-apply.
+    expect(stored.document.revision).toBe(1)
+    expect(stored.document.items).toHaveLength(1)
+    expect(['first', 'second']).toContain(stored.document.items[0].id)
+    expect(canvasService.list(workspace.id)[0]).toMatchObject({ revision: 1, itemCount: 1 })
   })
 
   it('announces a canvas created in an Agent session as an Agent change', async () => {
@@ -362,5 +398,234 @@ describe('CanvasService', () => {
       workspacePath,
       relativePath: created.relativePath
     })
+  })
+
+  describe('write-time guard', () => {
+    it('accepts a valid canvas document', async () => {
+      const target = AbsoluteFilePathSchema.parse(path.join(workspacePath, 'valid.canvas.json'))
+
+      await expect(
+        canvasService.assertWritableCanvasContent(target, serializeCanvasDocument(createEmptyCanvasDocument()))
+      ).resolves.toBeUndefined()
+    })
+
+    it('rejects an invalid canvas document with a readable message', async () => {
+      const target = AbsoluteFilePathSchema.parse(path.join(workspacePath, 'broken.canvas.json'))
+
+      const error = await canvasService.assertWritableCanvasContent(target, '{ not json').catch((thrown) => thrown)
+
+      expect(error).toMatchObject({ code: 'CANVAS_INVALID_DOCUMENT' })
+      expect(error.message).toContain('not valid JSON')
+      expect(error.message).not.toMatch(/^\s*[[{]/)
+    })
+
+    it('rejects a document whose shape is invalid with a readable message', async () => {
+      const target = AbsoluteFilePathSchema.parse(path.join(workspacePath, 'duplicate.canvas.json'))
+      const duplicate = JSON.stringify({
+        kind: 'cherry-canvas',
+        schemaVersion: 1,
+        revision: 0,
+        width: 1200,
+        height: 800,
+        items: [
+          { id: 'a', type: 'rectangle', x: 0, y: 0, width: 10, height: 10 },
+          { id: 'a', type: 'rectangle', x: 0, y: 0, width: 10, height: 10 }
+        ]
+      })
+
+      const error = await canvasService.assertWritableCanvasContent(target, duplicate).catch((thrown) => thrown)
+
+      expect(error).toMatchObject({ code: 'CANVAS_INVALID_DOCUMENT' })
+      expect(error.message).toContain('Canvas item id must be unique')
+      expect(error.message).not.toContain('"code"')
+    })
+
+    it('ignores paths that are not canvas documents', async () => {
+      const target = AbsoluteFilePathSchema.parse(path.join(workspacePath, 'note.md'))
+
+      await expect(canvasService.assertWritableCanvasContent(target, 'anything at all')).resolves.toBeUndefined()
+    })
+  })
+
+  describe('patch failure messages', () => {
+    it('reports a document-level violation in plain language instead of the Zod issues JSON', async () => {
+      const created = await canvasService.create(AbsoluteFilePathSchema.parse(workspacePath))
+
+      const error = await canvasService
+        .applyPatch(
+          {
+            workspacePath: created.workspacePath,
+            relativePath: created.relativePath,
+            baseRevision: 0,
+            operations: [
+              {
+                op: 'add',
+                item: {
+                  id: 'orphan',
+                  type: 'node',
+                  variant: 'flowchart',
+                  shape: 'rectangle',
+                  text: 'Dangling',
+                  x: 20,
+                  y: 20,
+                  width: 120,
+                  height: 60,
+                  frameId: 'missing-frame'
+                }
+              }
+            ]
+          },
+          'agent'
+        )
+        .catch((thrown) => thrown)
+
+      expect(error).toMatchObject({ code: 'CANVAS_INVALID_PATCH' })
+      expect(error.message).toContain('Frame reference must point to a distinct existing frame')
+      expect(error.message).not.toMatch(/^\s*[[{]/)
+      expect(error.message).not.toContain('"code"')
+    })
+
+    it('keeps the existing plain-language message for a duplicate item id', async () => {
+      const created = await canvasService.create(AbsoluteFilePathSchema.parse(workspacePath))
+
+      const error = await canvasService
+        .applyPatch(
+          {
+            workspacePath: created.workspacePath,
+            relativePath: created.relativePath,
+            baseRevision: 0,
+            operations: [
+              {
+                op: 'add',
+                item: { id: 'twin', type: 'rectangle', x: 20, y: 20, width: 100, height: 80 }
+              },
+              {
+                op: 'add',
+                item: { id: 'twin', type: 'rectangle', x: 200, y: 20, width: 100, height: 80 }
+              }
+            ]
+          },
+          'agent'
+        )
+        .catch((thrown) => thrown)
+
+      expect(error).toMatchObject({ code: 'CANVAS_INVALID_PATCH' })
+      expect(error.message).toBe('Canvas item already exists: twin')
+    })
+  })
+
+  describe('file management', () => {
+    it('renames the file, moves the mirror, and never clobbers a sibling', async () => {
+      const first = await canvasService.create(AbsoluteFilePathSchema.parse(workspacePath))
+      const second = await canvasService.create(AbsoluteFilePathSchema.parse(workspacePath))
+
+      const renamed = await canvasService.rename(first.workspacePath, first.relativePath, 'Launch plan')
+      expect(renamed.relativePath).toBe('Launch plan.canvas.json')
+      expect(parseCanvasDocument(await readFile(renamed.absolutePath, 'utf8'))).toMatchObject({ ok: true })
+
+      // The same title now has to pick a free name instead of overwriting the first file.
+      const collided = await canvasService.rename(second.workspacePath, second.relativePath, 'Launch plan')
+      expect(collided.relativePath).toBe('Launch plan-2.canvas.json')
+
+      const titles = canvasService
+        .list(workspace.id)
+        .map((entity) => entity.title)
+        .sort()
+      expect(titles).toEqual(['Launch plan', 'Launch plan-2'])
+      await expect(readFile(first.absolutePath, 'utf8')).rejects.toThrow()
+    })
+
+    it('rejects a rename whose title leaves no usable file name', async () => {
+      const created = await canvasService.create(AbsoluteFilePathSchema.parse(workspacePath))
+      const error = await canvasService
+        .rename(created.workspacePath, created.relativePath, '   ///   ')
+        .catch((thrown) => thrown)
+      expect(error).toMatchObject({ code: 'CANVAS_TITLE_INVALID' })
+    })
+
+    it('duplicates the document bytes into a copy the user can keep editing', async () => {
+      const created = await canvasService.create(AbsoluteFilePathSchema.parse(workspacePath))
+      const patched = await canvasService.applyPatch(
+        {
+          workspacePath: created.workspacePath,
+          relativePath: created.relativePath,
+          baseRevision: 0,
+          operations: [{ op: 'add', item: { id: 'shape', type: 'rectangle', x: 20, y: 20, width: 100, height: 80 } }]
+        },
+        'ui'
+      )
+
+      const copy = await canvasService.duplicate(patched.workspacePath, patched.relativePath)
+      expect(copy.relativePath).toBe(`${created.relativePath.replace(/\.canvas\.json$/u, '')}-copy.canvas.json`)
+      expect(copy.id).not.toBe(patched.id)
+      expect(parseCanvasDocument(await readFile(copy.absolutePath, 'utf8'))).toMatchObject({
+        ok: true,
+        document: { revision: 1, items: [expect.objectContaining({ id: 'shape' })] }
+      })
+      expect(canvasService.list(workspace.id)).toHaveLength(2)
+    })
+
+    it('deletes the file and drops its mirror row', async () => {
+      const created = await canvasService.create(AbsoluteFilePathSchema.parse(workspacePath))
+      await canvasService.remove(created.workspacePath, created.relativePath)
+
+      await expect(readFile(created.absolutePath, 'utf8')).rejects.toThrow()
+      expect(canvasService.list(workspace.id)).toHaveLength(0)
+      expect(broadcast).toHaveBeenCalledWith('canvas.invalidated', {
+        workspacePath: workspace.path,
+        relativePath: created.relativePath
+      })
+    })
+  })
+})
+
+describe('CanvasService agent insertion', () => {
+  setupTestDatabase()
+
+  let workspacePath: string
+  let workspace: ReturnType<typeof agentWorkspaceService.findOrCreateByPath>
+
+  beforeEach(async () => {
+    workspacePath = await mkdtemp(path.join(tmpdir(), 'cherry-canvas-insert-'))
+    workspace = agentWorkspaceService.findOrCreateByPath(workspacePath, { name: 'Insert test' })
+    vi.spyOn(agentSessionService, 'getById').mockReturnValue({
+      id: 'sess-insert',
+      workspace: { id: workspace.id, path: workspacePath }
+    } as ReturnType<typeof agentSessionService.getById>)
+  })
+
+  afterEach(async () => {
+    vi.restoreAllMocks()
+    await rm(workspacePath, { recursive: true, force: true })
+  })
+
+  it('batch-inserts agent content with auto layout and bumps the revision once', async () => {
+    const created = await canvasService.create(AbsoluteFilePathSchema.parse(workspacePath))
+    await mkdir(path.join(workspacePath, '.canvas-assets'), { recursive: true })
+    await writeFile(path.join(workspacePath, '.canvas-assets', 'shot.png'), Buffer.from('89504e470d0a1a0a', 'hex'))
+    const result = await canvasService.insertForSession('sess-insert', {
+      relativePath: created.relativePath,
+      baseRevision: 0,
+      items: [
+        { id: 'note', type: 'text', content: 'Result', groupId: 'batch' },
+        { id: 'shot', type: 'image', content: '.canvas-assets/shot.png', label: 'Screenshot', groupId: 'batch' }
+      ]
+    })
+
+    expect(result.document.revision).toBe(1)
+    expect(result.document.items).toHaveLength(2)
+    expect(result.document.items[0]).toMatchObject({ x: 80, y: 80, text: 'Result' })
+    expect(result.document.items[1]).toMatchObject({ x: 424, y: 80, alt: 'Screenshot' })
+  })
+
+  it('rejects a stale revision instead of appending to a changed canvas', async () => {
+    const created = await canvasService.create(AbsoluteFilePathSchema.parse(workspacePath))
+    await expect(
+      canvasService.insertForSession('sess-insert', {
+        relativePath: created.relativePath,
+        baseRevision: 9,
+        items: [{ id: 'note', type: 'text', content: 'Result' }]
+      })
+    ).rejects.toMatchObject({ code: 'CANVAS_REVISION_CONFLICT' })
   })
 })

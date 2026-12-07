@@ -450,6 +450,9 @@ describe('NotesPage print payloads', () => {
     mocks.settings.defaultViewMode = 'edit'
     mocks.ipcRequest.mockImplementation((route: string) => {
       if (route === 'app.get_info') return Promise.resolve({ notesPath: '/notes' })
+      if (route === 'file.check_file_name') return Promise.resolve({ safeName: 'note' })
+      if (route === 'file.list_directory') return Promise.resolve([])
+      if (route === 'file.move' || route === 'file.write') return Promise.resolve(undefined)
       return Promise.resolve(true)
     })
     mocks.commandHandlers.clear()
@@ -465,12 +468,6 @@ describe('NotesPage print payloads', () => {
       api: {
         export: {
           toWord: vi.fn().mockResolvedValue(undefined)
-        },
-        file: {
-          checkFileName: vi.fn().mockResolvedValue({ safeName: 'note' }),
-          write: vi.fn().mockResolvedValue(undefined),
-          listDirectory: vi.fn().mockResolvedValue([]),
-          move: vi.fn().mockResolvedValue(undefined)
         }
       }
     })
@@ -971,7 +968,11 @@ describe('NotesPage print payloads', () => {
     if (failure.includes('metadata')) mocks.rewritePath.mockRejectedValue(new Error('metadata unavailable'))
     if (failure.includes('cleanup')) mocks.finishMutation.mockRejectedValue(new Error('cleanup failed'))
     if (failure === 'metadata and rollback') {
-      vi.mocked(window.api.file.move).mockRejectedValue(new Error('rollback failed'))
+      mocks.ipcRequest.mockImplementation((route: string) => {
+        if (route === 'file.move') return Promise.reject(new Error('rollback failed'))
+        if (route === 'app.get_info') return Promise.resolve({ notesPath: '/notes' })
+        return Promise.resolve(true)
+      })
     }
     const outcome = await rename()
     expect(outcome).toEqual({ ok: false, reason: failure.includes('collision') ? 'exists' : 'failed' })
@@ -986,7 +987,10 @@ describe('NotesPage print payloads', () => {
     expect(mocks.setActiveFilePath).not.toHaveBeenCalledWith('/notes/Roadmap.md')
     if (failure !== 'preparation') expect(mocks.finishMutation).toHaveBeenCalled()
     if (failure.includes('metadata')) {
-      expect(window.api.file.move).toHaveBeenCalledWith('/notes/Roadmap.md', '/notes/note.md')
+      expect(mocks.ipcRequest).toHaveBeenCalledWith('file.move', {
+        path: '/notes/Roadmap.md',
+        newPath: '/notes/note.md'
+      })
     }
   })
 })

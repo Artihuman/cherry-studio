@@ -15,6 +15,7 @@ import { EmptyState } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
 import MermaidPreview from '@renderer/components/Preview/MermaidPreview'
 import type { BasicPreviewHandles } from '@renderer/components/Preview/types'
+import { ipcApi } from '@renderer/ipc'
 
 import type { FilePreviewPluginProps } from '../../types'
 
@@ -37,7 +38,7 @@ export default function MermaidFilePreview({ filePath, metadataRequest, refreshK
       .then(async () => {
         const metadata = await metadataRequest?.()
         if (cancelled || (metadataRequest && metadata?.kind !== 'file')) return undefined
-        return window.api.fs.readText(filePath)
+        return ipcApi.request('file.fs.read_text', { pathOrUrl: filePath })
       })
       .then(
         (source) => !cancelled && source !== undefined && setLoadState({ status: 'ready', source }),

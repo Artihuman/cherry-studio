@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 
 import { loggerService } from '@logger'
 import { useInPlaceEdit } from '@renderer/hooks/useInPlaceEdit'
+import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import type { NotesTreeNode, RenameNote } from '@renderer/types/note'
 import { fetchNoteSummary } from '@renderer/utils/aiGeneration'
@@ -50,7 +51,7 @@ export const useNotesEditing = ({ onRenameNode }: UseNotesEditingProps) => {
       setRenamingNodeIds((prev) => new Set(prev).add(note.id))
       let renamed = false
       try {
-        const content = await window.api.file.readExternal(note.externalPath)
+        const content = await ipcApi.request('file.read_external', { filePath: note.externalPath })
         if (!content || content.trim().length === 0) {
           toast.warning(t('notes.auto_rename.empty_note'))
           return

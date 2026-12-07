@@ -59,8 +59,8 @@ export function isPdfTranslation(history: TranslateHistory): boolean {
 
 /** Copy a translated file to a user-chosen location via the save dialog. */
 export async function saveTranslationFileAs(path: AbsoluteFilePath, fileName: string): Promise<void> {
-  const content = await window.api.fs.read(path)
+  const content = await ipcApi.request('file.fs.read', { pathOrUrl: path })
   const ext = fileName.split('.').pop()
   const filters = ext && ext !== fileName ? [{ name: ext.toUpperCase(), extensions: [ext] }] : []
-  await window.api.file.save(fileName, content, { filters })
+  await ipcApi.request('file.save', { path: fileName, content, options: { filters } })
 }

@@ -34,7 +34,7 @@ import { configureRemoteDebugging } from '@main/services/remoteDebugging'
 import { runUserDataRelocation } from '@main/services/userDataRelocation'
 import { getApplicationId } from '@main/utils/appEdition'
 
-import { registerIpc } from './ipc'
+import { legacyBackupManager } from './services/LegacyBackupManager'
 import { versionService } from './services/VersionService'
 
 // should be the first to resolveUserDataLocation()
@@ -92,10 +92,8 @@ const startApp = async () => {
   // Record current version for upgrade-path tracking
   versionService.recordCurrentVersion()
 
-  // Legacy monolithic IPC registration — causes timing coupling between
-  // bootstrap and IPC readiness. TODO(v2): decompose into per-service
-  // ipcHandle/ipcOn inside lifecycle services.
-  await registerIpc()
+  // Clean up any leftover temp artifacts from prior backup/restore runs.
+  void legacyBackupManager.cleanupStaleTempArtifacts()
 }
 
 // Top-level safety net: bootstrap() handles known fatal errors internally

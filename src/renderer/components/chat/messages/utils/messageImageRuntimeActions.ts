@@ -1,5 +1,5 @@
 import type { MessageListRuntime } from '@renderer/components/chat/messages/types'
-import type { ImageActionRequest, ImageActionType } from '@renderer/utils/message/imageActionBus'
+import type { ImageActionRequest, ImageActionType } from '@renderer/utils/message'
 
 type MessageImageActionRequest = Pick<ImageActionRequest<unknown, string>, 'type'>
 

@@ -6,9 +6,9 @@ import {
   buildCitationPartsRegistry,
   type CitationPartsRegistry,
   EMPTY_CITATION_PARTS_REGISTRY,
-  getPriorCitationParts
-} from '@renderer/utils/message/citations'
-import type { MessagePartRows } from '@renderer/utils/message/messagePartRows'
+  getPriorCitationParts,
+  type MessagePartRows
+} from '@renderer/utils/message'
 import type { ProjectionTarget } from '@shared/ai/messageProjection'
 import type { CherryMessagePart } from '@shared/data/types/message'
 

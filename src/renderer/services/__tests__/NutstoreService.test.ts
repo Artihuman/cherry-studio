@@ -9,16 +9,26 @@ const mocks = vi.hoisted(() => ({
   restoreFromWebdav: vi.fn()
 }))
 
+vi.mock('@renderer/ipc', () => ({
+  ipcApi: {
+    request: (route: string, input: unknown) => {
+      if (route === 'nutstore.decrypt_token') {
+        return mocks.decryptToken((input as { token: string }).token)
+      }
+      if (route === 'backup.webdav.restore') {
+        return mocks.restoreFromWebdav(input)
+      }
+      return Promise.resolve(undefined)
+    }
+  }
+}))
+
 describe('restoreFromNutstore', () => {
   beforeEach(async () => {
     vi.clearAllMocks()
     await preferenceService.set('data.backup.nutstore.token', 'encrypted-token')
     await preferenceService.set('data.backup.nutstore.path', '/cherry-studio')
     mocks.decryptToken.mockResolvedValue({ username: 'user', access_token: 'access-token' })
-    Object.assign(window.api, {
-      backup: { restoreFromWebdav: mocks.restoreFromWebdav },
-      nutstore: { decryptToken: mocks.decryptToken }
-    })
   })
 
   it('propagates restore failures to the backup manager UI', async () => {

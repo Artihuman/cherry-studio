@@ -3,7 +3,7 @@ import { act, renderHook } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 
 import { messageProjectionService } from '@renderer/services/aiTransport'
-import { messagePartsAt, replyParts } from '@renderer/utils/message/messagePartRows'
+import { messagePartsAt, replyParts } from '@renderer/utils/message'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
 

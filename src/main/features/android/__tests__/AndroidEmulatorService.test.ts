@@ -1,0 +1,281 @@
+import { MockApplicationUtils } from '@test-mocks/main/application'
+import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { BaseService } from '@main/core/lifecycle'
+import { androidHandlers } from '@main/ipc/handlers/android'
+import { IpcRouter } from '@main/ipc/IpcRouter'
+import { androidRequestSchemas } from '@shared/ipc/schemas/android'
+
+import type * as AndroidActionsModule from '../actions/androidActions'
+import type * as AdbClientModule from '../adb/adbClient'
+import { AndroidEmulatorService } from '../AndroidEmulatorService'
+import type * as SdkManagerModule from '../sdk/sdkManager'
+
+const mocks = vi.hoisted(() => ({
+  execBinaryText: vi.fn(),
+  captureScreenFrame: vi.fn(),
+  dumpUiHierarchy: vi.fn(),
+  sendTap: vi.fn(),
+  resolveAndroidBinaries: vi.fn(),
+  installManagedJdk: vi.fn(),
+  installManagedCmdlineTools: vi.fn(),
+  listInstalledSdkPackages: vi.fn(),
+  installSdkPackages: vi.fn(),
+  createAndroidAvd: vi.fn(),
+  broadcast: vi.fn()
+}))
+
+vi.mock('../adb/adbLocator', () => ({
+  resolveAndroidBinaries: mocks.resolveAndroidBinaries,
+  installManagedPlatformTools: vi.fn()
+}))
+
+vi.mock('../sdk/sdkManager', async (original) => ({
+  ...(await original<typeof SdkManagerModule>()),
+  installManagedJdk: mocks.installManagedJdk,
+  installManagedCmdlineTools: mocks.installManagedCmdlineTools,
+  listInstalledSdkPackages: mocks.listInstalledSdkPackages,
+  installSdkPackages: mocks.installSdkPackages,
+  createAndroidAvd: mocks.createAndroidAvd
+}))
+
+vi.mock('../adb/adbClient', async (original) => ({
+  ...(await original<typeof AdbClientModule>()),
+  execBinaryText: mocks.execBinaryText
+}))
+
+vi.mock('../observation/screenCapture', () => ({
+  captureScreenFrame: mocks.captureScreenFrame
+}))
+
+vi.mock('../observation/uiHierarchy', () => ({
+  dumpUiHierarchy: mocks.dumpUiHierarchy
+}))
+
+vi.mock('../actions/androidActions', async (original) => ({
+  ...(await original<typeof AndroidActionsModule>()),
+  sendTap: mocks.sendTap
+}))
+
+const OWNER = { ownerId: 'topic:1', label: 'Test Chat' }
+
+describe('AndroidEmulatorService & IPC contract', () => {
+  let service: AndroidEmulatorService
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    BaseService.resetInstances()
+    MockApplicationUtils.resetServices()
+    MockMainPreferenceServiceUtils.resetMocks()
+    MockMainPreferenceServiceUtils.setPreferenceValue('app.android.agent_control.enabled', true)
+    MockMainPreferenceServiceUtils.setPreferenceValue('app.android.remote_endpoints', [])
+
+    mocks.resolveAndroidBinaries.mockResolvedValue({
+      adbPath: '/sdk/platform-tools/adb',
+      adbSource: 'setting',
+      emulatorPath: '/sdk/emulator/emulator',
+      managedPlatformToolsInstalled: false,
+      managedPlatformToolsDir: '/managed/platform-tools',
+      sdkRoot: '/sdk',
+      sdkManagerPath: '/sdk/cmdline-tools/latest/bin/sdkmanager',
+      avdManagerPath: '/sdk/cmdline-tools/latest/bin/avdmanager',
+      javaPath: '/jdk/bin/java',
+      managedSdkDir: '/managed/sdk'
+    })
+    mocks.execBinaryText.mockResolvedValue({ stdout: '', stderr: '' })
+    mocks.captureScreenFrame.mockResolvedValue({
+      mimeType: 'image/png',
+      dataBase64: 'ZmFrZQ==',
+      width: 540,
+      height: 1200,
+      deviceWidth: 1080,
+      deviceHeight: 2400,
+      capturedAt: 1000
+    })
+    mocks.dumpUiHierarchy.mockResolvedValue({
+      elements: [
+        {
+          elementId: 'e1',
+          className: 'android.widget.Button',
+          text: 'Open',
+          clickable: true,
+          editable: false,
+          scrollable: false,
+          checked: false,
+          enabled: true,
+          focused: false,
+          bounds: { x1: 100, y1: 200, x2: 300, y2: 400, cx: 200, cy: 300 }
+        }
+      ],
+      outline: '[e1] Button text="Open"',
+      truncated: false
+    })
+    mocks.sendTap.mockResolvedValue(undefined)
+
+    service = new AndroidEmulatorService()
+    MockApplicationUtils.setService('AndroidEmulatorService', service)
+    MockApplicationUtils.setService('IpcApiService', { broadcast: mocks.broadcast })
+  })
+
+  it('observes UI, taps by elementId or scaled pixel coordinates, and invalidates stale snapshots', async () => {
+    const obs = await service.observeDevice(OWNER, 'emulator-5554')
+    expect(obs.snapshotId).toBeTruthy()
+    expect(obs.deviceWidth).toBe(1080)
+
+    await service.actOnDevice(OWNER, {
+      deviceId: 'emulator-5554',
+      action: 'tap',
+      snapshotId: obs.snapshotId,
+      elementId: 'e1'
+    })
+    expect(mocks.sendTap).toHaveBeenLastCalledWith(
+      '/sdk/platform-tools/adb',
+      'emulator-5554',
+      200,
+      300,
+      expect.anything()
+    )
+
+    // Image is 540x1200 while device is 1080x2400 -> pixel (250, 500) scales 2x to (500, 1000).
+    await service.actOnDevice(OWNER, {
+      deviceId: 'emulator-5554',
+      action: 'tap',
+      x: 250,
+      y: 500
+    })
+    expect(mocks.sendTap).toHaveBeenLastCalledWith(
+      '/sdk/platform-tools/adb',
+      'emulator-5554',
+      500,
+      1000,
+      expect.anything()
+    )
+
+    // Stale snapshotId is rejected.
+    await expect(
+      service.actOnDevice(OWNER, {
+        deviceId: 'emulator-5554',
+        action: 'tap',
+        snapshotId: 'stale-id',
+        elementId: 'e1'
+      })
+    ).rejects.toThrow(/stale/i)
+
+    // Action failure invalidates the active snapshot.
+    mocks.sendTap.mockRejectedValueOnce(new Error('device offline'))
+    await expect(
+      service.actOnDevice(OWNER, {
+        deviceId: 'emulator-5554',
+        action: 'tap',
+        snapshotId: obs.snapshotId,
+        elementId: 'e1'
+      })
+    ).rejects.toThrow('device offline')
+    await expect(
+      service.actOnDevice(OWNER, {
+        deviceId: 'emulator-5554',
+        action: 'tap',
+        snapshotId: obs.snapshotId,
+        elementId: 'e1'
+      })
+    ).rejects.toThrow(/missing or stale/i)
+  })
+
+  it('enforces sticky user stop and preference disablement', async () => {
+    await service.observeDevice(OWNER, 'emulator-5554')
+    service.stopAgentControl('emulator-5554')
+    expect(service.getControls()).toEqual([
+      { deviceId: 'emulator-5554', ownerId: 'topic:1', label: 'Test Chat', status: 'stopped' }
+    ])
+
+    await expect(service.observeDevice(OWNER, 'emulator-5554')).rejects.toThrow(/stopped AI control/i)
+
+    service.resumeAgentControl('emulator-5554')
+    await expect(service.observeDevice(OWNER, 'emulator-5554')).resolves.toMatchObject({ deviceId: 'emulator-5554' })
+
+    MockMainPreferenceServiceUtils.setPreferenceValue('app.android.agent_control.enabled', false)
+    await expect(service.observeDevice(OWNER, 'emulator-5554')).rejects.toThrow(/disabled in Settings/i)
+  })
+
+  it('connects/disconnects remote ADB endpoints and validates IPC route inputs', async () => {
+    const router = new IpcRouter(androidRequestSchemas, androidHandlers)
+    const dispatch = (route: string, input?: unknown) => router.dispatch(route, input, { senderId: null })
+
+    mocks.execBinaryText.mockResolvedValueOnce({ stdout: 'connected to 10.0.0.5:5555', stderr: '' })
+    const res = await dispatch('android.connect_remote', {
+      host: '10.0.0.5',
+      port: 5555,
+      label: 'Redroid',
+      save: true
+    })
+    expect(res).toMatchObject({ deviceId: '10.0.0.5:5555', connected: true })
+    expect(MockMainPreferenceServiceUtils.getPreferenceValue('app.android.remote_endpoints')).toEqual([
+      { id: '10.0.0.5:5555', label: 'Redroid', host: '10.0.0.5', port: 5555 }
+    ])
+
+    await expect(
+      dispatch('android.launch_app', { deviceId: '10.0.0.5:5555', packageName: 'bad;cmd' })
+    ).rejects.toMatchObject({
+      code: 'VALIDATION_FAILED'
+    })
+
+    await dispatch('android.disconnect_remote', { host: '10.0.0.5', port: 5555, removeSaved: true })
+    expect(MockMainPreferenceServiceUtils.getPreferenceValue('app.android.remote_endpoints')).toEqual([])
+  })
+
+  it('orchestrates one-click setupEnvironment for missing JDK, cmdline-tools, SDK packages, and default AVD', async () => {
+    const emptyEnv = {
+      adbPath: null,
+      adbSource: 'missing',
+      emulatorPath: null,
+      managedPlatformToolsInstalled: false,
+      managedPlatformToolsDir: '/managed/platform-tools',
+      sdkRoot: null,
+      sdkManagerPath: null,
+      avdManagerPath: null,
+      javaPath: null,
+      managedSdkDir: '/managed/sdk'
+    }
+    const readyEnv = {
+      ...emptyEnv,
+      adbPath: '/managed/sdk/platform-tools/adb',
+      adbSource: 'managed',
+      emulatorPath: '/managed/sdk/emulator/emulator',
+      sdkRoot: '/managed/sdk',
+      sdkManagerPath: '/managed/sdk/cmdline-tools/latest/bin/sdkmanager',
+      avdManagerPath: '/managed/sdk/cmdline-tools/latest/bin/avdmanager',
+      javaPath: '/managed/jdk/bin/java'
+    }
+    mocks.resolveAndroidBinaries
+      .mockResolvedValueOnce(emptyEnv)
+      .mockResolvedValueOnce({ ...emptyEnv, javaPath: '/managed/jdk/bin/java' })
+      .mockResolvedValue(readyEnv)
+    mocks.installManagedJdk.mockResolvedValue('/managed/jdk/bin/java')
+    mocks.installManagedCmdlineTools.mockResolvedValue({
+      sdkRoot: '/managed/sdk',
+      sdkManagerPath: readyEnv.sdkManagerPath,
+      avdManagerPath: readyEnv.avdManagerPath
+    })
+    mocks.listInstalledSdkPackages.mockResolvedValue([])
+    mocks.installSdkPackages.mockResolvedValue({ installed: ['platform-tools'], output: 'done' })
+    mocks.createAndroidAvd.mockResolvedValue({ name: 'Cherry_Pixel_API_35', created: true })
+
+    const res = await service.setupEnvironment()
+    expect(mocks.installManagedJdk).toHaveBeenCalledTimes(1)
+    expect(mocks.installManagedCmdlineTools).toHaveBeenCalledWith('/managed/sdk', undefined)
+    expect(mocks.installSdkPackages).toHaveBeenCalledTimes(1)
+    expect(mocks.createAndroidAvd).toHaveBeenCalledWith(
+      readyEnv.avdManagerPath,
+      '/managed/sdk',
+      expect.objectContaining({ name: 'Cherry_Pixel_API_35' }),
+      '/managed/jdk/bin/java',
+      undefined
+    )
+    expect(res.defaultAvdName).toBe('Cherry_Pixel_API_35')
+    expect(mocks.broadcast).toHaveBeenCalledWith(
+      'android.setup_progress',
+      expect.objectContaining({ step: 'done', percent: 100 })
+    )
+  })
+})

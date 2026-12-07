@@ -94,7 +94,7 @@ export const ClickableFilePath = memo(function ClickableFilePath({
 
   const handleCopy = async (content: boolean) => {
     try {
-      const text = content ? await window.api.fs.readText(targetPath) : targetPath
+      const text = content ? await ipcApi.request('file.fs.read_text', { pathOrUrl: targetPath }) : targetPath
       await navigator.clipboard.writeText(text)
       actions?.notifySuccess?.(t('message.copy.success'))
     } catch {
@@ -117,7 +117,7 @@ export const ClickableFilePath = memo(function ClickableFilePath({
         options: { mode: 'full', encoding: 'binary' }
       })
       const fileName = targetPath.split(/[/\\]/).at(-1) ?? targetPath
-      const savedPath = await window.api.file.save(fileName, content)
+      const savedPath = await ipcApi.request('file.save', { path: fileName, content })
       if (savedPath) actions?.notifySuccess?.(t('common.saved'))
     } catch {
       notifyError?.(t('common.save_failed'))

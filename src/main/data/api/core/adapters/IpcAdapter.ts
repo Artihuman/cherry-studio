@@ -14,7 +14,7 @@ const logger = loggerService.withContext('DataApi:IpcAdapter')
 /**
  * IPC transport adapter for Electron environment.
  *
- * ## Why a separate adapter instead of BaseService.ipcHandle()?
+ * ## Why a separate adapter instead of registering in DataApiService?
  *
  * ApiServer is designed as a transport-agnostic request processor — it only
  * knows DataRequest → DataResponse, with no dependency on Electron IPC.
@@ -23,10 +23,10 @@ const logger = loggerService.withContext('DataApi:IpcAdapter')
  * - **IpcAdapter** (this file): bridges Electron IPC ↔ ApiServer
  * - **HttpAdapter** (planned): will bridge Express HTTP ↔ ApiServer
  *
- * If these handlers were registered directly via BaseService.ipcHandle() in
- * DataApiService, the transport-specific protocol conversion (error wrapping,
- * serialization) would leak into the coordinator, and adding a new transport
- * would require modifying DataApiService internals.
+ * If these handlers were registered directly in DataApiService, the
+ * transport-specific protocol conversion (error wrapping, serialization) would
+ * leak into the coordinator, and adding a new transport would require
+ * modifying DataApiService internals.
  *
  * Each adapter implements Disposable so DataApiService can track cleanup via
  * registerDisposable() — no manual teardown code needed.

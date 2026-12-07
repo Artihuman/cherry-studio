@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 
 import type { MessageExportView } from '@renderer/types/messageExport'
-import { createPartsByMessageId, exportViewToUIMessage } from '@renderer/utils/message/exportView'
+import { createPartsByMessageId, exportViewToUIMessage } from '@renderer/utils/message'
 import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
 
 interface UseMessageImageCaptureMessagesOptions<TMessage> {

@@ -41,6 +41,7 @@ import { FilePngIcon } from '@renderer/components/icons/FileIcons'
 import { LazyCodeEditor } from '@renderer/components/LazyCodeEditor'
 import { useCodeStyle } from '@renderer/hooks/useCodeStyle'
 import { useTemporaryValue } from '@renderer/hooks/useTemporaryValue'
+import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import { extractHtmlTitle, getFileNameFromHtmlTitle } from '@renderer/utils/formats'
 import { captureScrollableIframeAsBlob, captureScrollableIframeAsDataUrl } from '@renderer/utils/image'
@@ -205,7 +206,7 @@ const HtmlArtifactsPopup: React.FC<HtmlArtifactsPopupProps> = ({
         if (to === 'file') {
           const dataUrl = await captureScrollableIframeAsDataUrl(previewFrameRef)
           if (dataUrl) {
-            await window.api.file.saveImage(fileName, dataUrl)
+            await ipcApi.request('file.save_image', { name: fileName, data: dataUrl })
           }
         }
 

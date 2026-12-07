@@ -7,6 +7,19 @@ const PLATFORM_PREFIXES = {
   windows: 'win'
 }
 
+/**
+ * `CHERRY_PORTABLE_MARKER=1` switches the Windows zip into an extract-and-run
+ * package (see portable-marker.js). The shared `win.artifactName` still says
+ * `-setup`, which would tell users to run a zip instead of extracting it.
+ */
+const PORTABLE_MARKER_ENV = 'CHERRY_PORTABLE_MARKER'
+
+function portableZipName(file) {
+  // The `.blockmap` sibling (if one is produced) must follow the archive, or the
+  // differential update reader would look for a file that no longer exists.
+  return path.join(path.dirname(file), path.basename(file).replace(/-setup\.zip(\.blockmap)?$/, '-portable.zip$1'))
+}
+
 const ARCH_ALIASES = {
   aarch64: 'arm64',
   amd64: 'x64',
@@ -41,12 +54,16 @@ function normalizeArtifactFilePath(file, productName, version, platform) {
 
 function artifactBuildCompleted(buildResult) {
   const oldFilePath = buildResult.file
-  const newFilePath = normalizeArtifactFilePath(
+  const platform = buildResult.packager.platform.name
+  let newFilePath = normalizeArtifactFilePath(
     oldFilePath,
     buildResult.packager.appInfo.productName,
     buildResult.packager.appInfo.version,
-    buildResult.packager.platform.name
+    platform
   )
+  if (process.env[PORTABLE_MARKER_ENV] === '1' && platform === 'windows') {
+    newFilePath = portableZipName(newFilePath)
+  }
 
   if (oldFilePath === newFilePath) return
 

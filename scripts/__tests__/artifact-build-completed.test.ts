@@ -93,3 +93,44 @@ describe('artifactBuildCompleted', () => {
     expect(buildResult.file).toBe(source)
   })
 })
+
+// The windows zip built with `build:win:portable-zip` is an extract-and-run
+// package, so the shared `-setup` artifact name would mislabel it.
+describe('portable zip naming', () => {
+  function windowsZipResult(directory: string) {
+    const source = path.join(directory, 'Cherry Studio-2.0.9-x64-setup.zip')
+    fs.writeFileSync(source, 'archive')
+    return {
+      file: source,
+      safeArtifactName: 'Cherry Studio-2.0.9-x64-setup.zip',
+      packager: {
+        appInfo: { productName: PRODUCT_NAME, version: VERSION },
+        config: {},
+        platform: { name: 'windows' }
+      }
+    }
+  }
+
+  afterEach(() => {
+    vi.unstubAllEnvs()
+  })
+
+  it('renames the archive to -portable.zip when the marker build opted in', () => {
+    vi.stubEnv('CHERRY_PORTABLE_MARKER', '1')
+    const buildResult = windowsZipResult(temporaryDirectory())
+
+    artifactBuildCompleted(buildResult)
+
+    expect(path.basename(buildResult.file)).toBe('Cherry-Studio-2.0.9-win-x64-portable.zip')
+    expect(buildResult.safeArtifactName).toBe('Cherry-Studio-2.0.9-win-x64-portable.zip')
+    expect(fs.existsSync(buildResult.file)).toBe(true)
+  })
+
+  it('keeps the installer name for a regular windows build', () => {
+    const buildResult = windowsZipResult(temporaryDirectory())
+
+    artifactBuildCompleted(buildResult)
+
+    expect(path.basename(buildResult.file)).toBe('Cherry-Studio-2.0.9-win-x64-setup.zip')
+  })
+})

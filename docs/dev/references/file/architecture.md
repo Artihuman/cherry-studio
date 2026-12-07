@@ -171,16 +171,14 @@ FilePathHandle  -> path helper under src/main/services/file/
 
 Path mutations are guarded against targeting FileManager's managed storage.
 
-### 3.3 Legacy Preload Surface
+### 3.3 Preload Surface
 
-The migration is incomplete. `FileManager.registerIpcHandlers()` still registers legacy channels
-for single internal/external creation, physical-path lookup, permanent deletion, and `runSweep`.
-`src/main/ipc.ts` still registers `listDirectory` and `listDirectoryEntries`. Existing renderer
-consumers reach these through `window.api.file`.
+File-domain commands are served by IpcApi routes in `src/main/ipc/handlers/file.ts`, including
+directory listing and the operations formerly exposed through legacy file IPC. Renderer consumers
+call these routes through `ipcApi`; the preload `window.api.file` surface is limited to
+`getPathForFile` for browser file-drop path access.
 
-New file routes should use IpcApi. When changing an existing route, first check whether its live
-contract is in `src/shared/ipc/schemas/file.ts` or is still one of the legacy handlers; do not infer
-runtime behavior from the deprecated `FileIpcApi` interface.
+When changing a file route, use `src/shared/ipc/schemas/file.ts` as the authoritative contract.
 
 ### 3.4 External Entry Operations
 

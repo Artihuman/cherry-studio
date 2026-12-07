@@ -1,4 +1,4 @@
-import '../layout/ShellNavigation.css'
+import '../shell/ShellNavigation.css'
 import { ChevronDown, Search } from 'lucide-react'
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 

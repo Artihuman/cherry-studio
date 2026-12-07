@@ -28,6 +28,7 @@ import { Route as AppScheduledTasksRouteImport } from './routes/app/scheduled-ta
 import { Route as AppTranslateRouteImport } from './routes/app/translate'
 import { Route as SettingsIndexRouteImport } from './routes/settings.index'
 import { Route as SettingsAboutRouteImport } from './routes/settings/about'
+import { Route as SettingsAndroidEmulatorRouteImport } from './routes/settings/android-emulator'
 import { Route as SettingsApiGatewayRouteImport } from './routes/settings/api-gateway'
 import { Route as SettingsAppearanceRouteImport } from './routes/settings/appearance'
 import { Route as SettingsArchiveRouteImport } from './routes/settings/archive'
@@ -171,6 +172,11 @@ const SettingsIndexRoute = SettingsIndexRouteImport.update({
 const SettingsAboutRoute = SettingsAboutRouteImport.update({
   id: '/about',
   path: '/about',
+  getParentRoute: () => SettingsRoute,
+} as any)
+const SettingsAndroidEmulatorRoute = SettingsAndroidEmulatorRouteImport.update({
+  id: '/android-emulator',
+  path: '/android-emulator',
   getParentRoute: () => SettingsRoute,
 } as any)
 const SettingsApiGatewayRoute = SettingsApiGatewayRouteImport.update({
@@ -443,6 +449,7 @@ export interface FileRoutesByFullPath {
   '/app/scheduled-tasks': typeof AppScheduledTasksRoute
   '/app/translate': typeof AppTranslateRoute
   '/settings/about': typeof SettingsAboutRoute
+  '/settings/android-emulator': typeof SettingsAndroidEmulatorRoute
   '/settings/api-gateway': typeof SettingsApiGatewayRoute
   '/settings/appearance': typeof SettingsAppearanceRoute
   '/settings/archive': typeof SettingsArchiveRoute
@@ -512,6 +519,7 @@ export interface FileRoutesByTo {
   '/app/scheduled-tasks': typeof AppScheduledTasksRoute
   '/app/translate': typeof AppTranslateRoute
   '/settings/about': typeof SettingsAboutRoute
+  '/settings/android-emulator': typeof SettingsAndroidEmulatorRoute
   '/settings/api-gateway': typeof SettingsApiGatewayRoute
   '/settings/appearance': typeof SettingsAppearanceRoute
   '/settings/archive': typeof SettingsArchiveRoute
@@ -580,6 +588,7 @@ export interface FileRoutesById {
   '/app/scheduled-tasks': typeof AppScheduledTasksRoute
   '/app/translate': typeof AppTranslateRoute
   '/settings/about': typeof SettingsAboutRoute
+  '/settings/android-emulator': typeof SettingsAndroidEmulatorRoute
   '/settings/api-gateway': typeof SettingsApiGatewayRoute
   '/settings/appearance': typeof SettingsAppearanceRoute
   '/settings/archive': typeof SettingsArchiveRoute
@@ -652,6 +661,7 @@ export interface FileRouteTypes {
     | '/app/scheduled-tasks'
     | '/app/translate'
     | '/settings/about'
+    | '/settings/android-emulator'
     | '/settings/api-gateway'
     | '/settings/appearance'
     | '/settings/archive'
@@ -721,6 +731,7 @@ export interface FileRouteTypes {
     | '/app/scheduled-tasks'
     | '/app/translate'
     | '/settings/about'
+    | '/settings/android-emulator'
     | '/settings/api-gateway'
     | '/settings/appearance'
     | '/settings/archive'
@@ -788,6 +799,7 @@ export interface FileRouteTypes {
     | '/app/scheduled-tasks'
     | '/app/translate'
     | '/settings/about'
+    | '/settings/android-emulator'
     | '/settings/api-gateway'
     | '/settings/appearance'
     | '/settings/archive'
@@ -978,6 +990,13 @@ declare module '@tanstack/react-router' {
       path: '/about'
       fullPath: '/settings/about'
       preLoaderRoute: typeof SettingsAboutRouteImport
+      parentRoute: typeof SettingsRoute
+    }
+    '/settings/android-emulator': {
+      id: '/settings/android-emulator'
+      path: '/android-emulator'
+      fullPath: '/settings/android-emulator'
+      preLoaderRoute: typeof SettingsAndroidEmulatorRouteImport
       parentRoute: typeof SettingsRoute
     }
     '/settings/api-gateway': {
@@ -1430,6 +1449,7 @@ const SettingsSkillsRouteWithChildren = SettingsSkillsRoute._addFileChildren(
 
 interface SettingsRouteChildren {
   SettingsAboutRoute: typeof SettingsAboutRoute
+  SettingsAndroidEmulatorRoute: typeof SettingsAndroidEmulatorRoute
   SettingsApiGatewayRoute: typeof SettingsApiGatewayRoute
   SettingsAppearanceRoute: typeof SettingsAppearanceRoute
   SettingsArchiveRoute: typeof SettingsArchiveRoute
@@ -1468,6 +1488,7 @@ interface SettingsRouteChildren {
 
 const SettingsRouteChildren: SettingsRouteChildren = {
   SettingsAboutRoute: SettingsAboutRoute,
+  SettingsAndroidEmulatorRoute: SettingsAndroidEmulatorRoute,
   SettingsApiGatewayRoute: SettingsApiGatewayRoute,
   SettingsAppearanceRoute: SettingsAppearanceRoute,
   SettingsArchiveRoute: SettingsArchiveRoute,

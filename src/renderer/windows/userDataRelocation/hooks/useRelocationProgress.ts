@@ -3,6 +3,8 @@ import { useCallback, useEffect, useState } from 'react'
 import { loggerService } from '@logger'
 import { type RelocationProgress, UserDataRelocationIpcChannels } from '@shared/types/userDataRelocation'
 
+import { simplestBridge } from '../../simplestBridge'
+
 const logger = loggerService.withContext('useRelocationProgress')
 
 export function useRelocationProgress() {
@@ -15,9 +17,9 @@ export function useRelocationProgress() {
       setProgress(data)
     }
 
-    const unsubscribe = window.electron.ipcRenderer.on(UserDataRelocationIpcChannels.Progress, handleProgress)
-    window.electron.ipcRenderer
-      .invoke(UserDataRelocationIpcChannels.GetProgress)
+    const unsubscribe = simplestBridge().ipcRenderer.on(UserDataRelocationIpcChannels.Progress, handleProgress)
+    simplestBridge()
+      .ipcRenderer.invoke(UserDataRelocationIpcChannels.GetProgress)
       .then((initial: RelocationProgress | null) => {
         if (initial && !receivedProgressEvent) setProgress(initial)
       })
@@ -29,9 +31,11 @@ export function useRelocationProgress() {
   }, [])
 
   const restart = useCallback(() => {
-    void window.electron.ipcRenderer.invoke(UserDataRelocationIpcChannels.Restart).catch((error) => {
-      logger.error('Failed to restart after userData relocation', error as Error)
-    })
+    void simplestBridge()
+      .ipcRenderer.invoke(UserDataRelocationIpcChannels.Restart)
+      .catch((error) => {
+        logger.error('Failed to restart after userData relocation', error as Error)
+      })
   }, [])
 
   return { progress, restart }

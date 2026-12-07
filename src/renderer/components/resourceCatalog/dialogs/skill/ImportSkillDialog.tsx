@@ -163,9 +163,11 @@ export function ImportSkillDialog({ open, onOpenChange }: Props) {
   const handleZipPick = async () => {
     if (installing) return
     try {
-      const selected = await window.api.file.select({
-        filters: [{ name: 'ZIP', extensions: ['zip'] }],
-        properties: ['openFile', 'multiSelections']
+      const selected = await ipcApi.request('file.select', {
+        options: {
+          filters: [{ name: 'ZIP', extensions: ['zip'] }],
+          properties: ['openFile', 'multiSelections']
+        }
       })
       if (!selected || selected.length === 0) return
       const zipItems = selected.map((file, index) =>
@@ -180,8 +182,10 @@ export function ImportSkillDialog({ open, onOpenChange }: Props) {
   const handleDirPick = async () => {
     if (installing) return
     try {
-      const selected = await window.api.file.select({
-        properties: ['openDirectory', 'multiSelections']
+      const selected = await ipcApi.request('file.select', {
+        options: {
+          properties: ['openDirectory', 'multiSelections']
+        }
       })
       if (!selected || selected.length === 0) return
       const directoryItems = selected.map((directory, index) =>

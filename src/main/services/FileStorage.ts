@@ -7,7 +7,7 @@
  * functionality through `FileManager` instead. Existing consumers should be
  * migrated off this module as part of the ongoing migration.
  */
-/* oxlint-disable filepath-brand/no-as-filepath -- v1 raw-path regime: every
+/* eslint-disable filepath-brand/no-as-filepath -- v1 raw-path regime: every
  * public method here takes a bare `string` path straight from legacy IPC or an
  * Electron dialog, with no validation layer of its own. Introducing
  * `AbsoluteFilePathSchema.parse()` would add new throw sites to a module that is
@@ -45,8 +45,19 @@ function normalizeTrashPath(filePath: string): string {
 }
 
 // Missing or destroyed sender window falls back to the unparented overload.
-function resolveSaveDialogParent(event: Electron.IpcMainInvokeEvent): Electron.BrowserWindow | undefined {
-  const window = BrowserWindow.fromWebContents(event.sender)
+function resolveSaveDialogParent(
+  eventOrWindow?: Electron.IpcMainInvokeEvent | Electron.BrowserWindow
+): Electron.BrowserWindow | undefined {
+  if (!eventOrWindow) return undefined
+  // A BrowserWindow has isDestroyed(); an IPC event has sender. An empty/stub event
+  // has neither, so it must fall back to the unparented dialog rather than being
+  // mistaken for a window.
+  const window =
+    'isDestroyed' in eventOrWindow && typeof eventOrWindow.isDestroyed === 'function'
+      ? eventOrWindow
+      : 'sender' in eventOrWindow
+        ? BrowserWindow.fromWebContents(eventOrWindow.sender)
+        : undefined
   return window && !window.isDestroyed() ? window : undefined
 }
 
@@ -472,7 +483,7 @@ class FileStorage {
   }
 
   public save = async (
-    event: Electron.IpcMainInvokeEvent,
+    eventOrWindow: Electron.IpcMainInvokeEvent | Electron.BrowserWindow | undefined,
     fileName: string,
     content: string,
     options?: SaveDialogOptions
@@ -483,7 +494,7 @@ class FileStorage {
         defaultPath: fileName,
         ...options
       }
-      const parent = resolveSaveDialogParent(event)
+      const parent = resolveSaveDialogParent(eventOrWindow)
       const result: SaveDialogReturnValue = parent
         ? await dialog.showSaveDialog(parent, dialogOptions)
         : await dialog.showSaveDialog(dialogOptions)
@@ -502,13 +513,17 @@ class FileStorage {
     }
   }
 
-  public saveImage = async (event: Electron.IpcMainInvokeEvent, name: string, data: string): Promise<boolean> => {
+  public saveImage = async (
+    eventOrWindow: Electron.IpcMainInvokeEvent | Electron.BrowserWindow | undefined,
+    name: string,
+    data: string
+  ): Promise<boolean> => {
     try {
       const dialogOptions: SaveDialogOptions = {
         defaultPath: `${name}.png`,
         filters: [{ name: t('dialog.png_image'), extensions: ['png'] }]
       }
-      const parent = resolveSaveDialogParent(event)
+      const parent = resolveSaveDialogParent(eventOrWindow)
       const result: SaveDialogReturnValue = parent
         ? await dialog.showSaveDialog(parent, dialogOptions)
         : await dialog.showSaveDialog(dialogOptions)

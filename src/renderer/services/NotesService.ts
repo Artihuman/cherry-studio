@@ -96,9 +96,13 @@ export function sortTree(nodes: NotesTreeNode[], sortType: NotesSortType): Notes
 export async function addDir(name: string, parentPath: string): Promise<{ path: string; name: string }> {
   const resolved = await resolveNotesPath(parentPath)
   const basePath = resolved.path
-  const { safeName } = await window.api.file.checkFileName(basePath, name, false)
+  const { safeName } = await ipcApi.request('file.check_file_name', {
+    dirPath: basePath,
+    fileName: name,
+    isFile: false
+  })
   const fullPath = `${basePath}/${safeName}`
-  await window.api.file.mkdir(fullPath)
+  await ipcApi.request('file.mkdir', { dirPath: fullPath })
   return { path: fullPath, name: safeName }
 }
 
@@ -109,13 +113,23 @@ export async function addNote(
 ): Promise<{ path: string; name: string }> {
   const resolved = await resolveNotesPath(parentPath)
   const basePath = resolved.path
-  let { safeName } = await window.api.file.checkFileName(basePath, name, true)
+  let { safeName } = await ipcApi.request('file.check_file_name', {
+    dirPath: basePath,
+    fileName: name,
+    isFile: true
+  })
   // Notes hides dotfiles. Check the visible name for collisions before writing it.
   if (safeName.startsWith('.')) {
-    safeName = (await window.api.file.checkFileName(basePath, `_${safeName}`, true)).safeName
+    safeName = (
+      await ipcApi.request('file.check_file_name', {
+        dirPath: basePath,
+        fileName: `_${safeName}`,
+        isFile: true
+      })
+    ).safeName
   }
   const notePath = `${basePath}/${safeName}${MARKDOWN_EXT}`
-  await window.api.file.write(notePath, content)
+  await ipcApi.request('file.write', { filePath: notePath, data: content })
   return { path: notePath, name: safeName }
 }
 
@@ -194,9 +208,9 @@ export async function resolveNotesPath(parentPath: string): Promise<ResolvedNote
 
 export async function delNode(node: NotesTreeNode): Promise<void> {
   if (node.type === 'folder') {
-    await window.api.file.deleteExternalDir(node.externalPath)
+    await ipcApi.request('file.delete_external_dir', { dirPath: node.externalPath })
   } else {
-    await window.api.file.deleteExternalFile(node.externalPath)
+    await ipcApi.request('file.delete_external_file', { filePath: node.externalPath })
   }
 }
 
@@ -205,7 +219,11 @@ export class HiddenNoteNameError extends Error {}
 export async function renameNode(node: NotesTreeNode, newName: string): Promise<{ path: string; name: string }> {
   const isFile = node.type === 'file'
   const parentDir = normalizePath(getFileDirectory(node.externalPath))
-  const { safeName, exists } = await window.api.file.checkFileName(parentDir, newName, isFile)
+  const { safeName, exists } = await ipcApi.request('file.check_file_name', {
+    dirPath: parentDir,
+    fileName: newName,
+    isFile
+  })
 
   if (safeName.startsWith('.')) {
     throw new HiddenNoteNameError(`Notes hides names starting with a dot: ${safeName}`)
@@ -215,11 +233,11 @@ export async function renameNode(node: NotesTreeNode, newName: string): Promise<
   }
 
   if (isFile) {
-    await window.api.file.rename(node.externalPath, safeName)
+    await ipcApi.request('file.rename_external', { path: node.externalPath, newName: safeName })
     return { path: `${parentDir}/${safeName}${MARKDOWN_EXT}`, name: safeName }
   }
 
-  await window.api.file.renameDir(node.externalPath, safeName)
+  await ipcApi.request('file.rename_dir', { dirPath: node.externalPath, newName: safeName })
   return { path: `${parentDir}/${safeName}`, name: safeName }
 }
 
@@ -262,7 +280,7 @@ export async function uploadNotes(files: File[], targetPath: string): Promise<Up
     // gone with the FileStorage chokidar singleton. The new per-tree
     // chokidar instance still fires N `add` events; the renderer's
     // projection effect debounces them implicitly via React batching.
-    const result = await window.api.file.batchUploadMarkdown(filePaths, basePath)
+    const result = await ipcApi.request('file.batch_upload_markdown', { filePaths, targetPath: basePath })
 
     return {
       uploadedNodes: [],
@@ -316,8 +334,12 @@ async function uploadNotesLegacy(files: File[], targetPath: string): Promise<Upl
         const content = await file.text()
         // Two accepted extensions can map to the same note. Let the next name check see this write.
         await importWriteLock.runExclusive(async () => {
-          const { safeName } = await window.api.file.checkFileName(dir, name, true)
-          await window.api.file.write(`${dir}/${safeName}${MARKDOWN_EXT}`, content)
+          const { safeName } = await ipcApi.request('file.check_file_name', {
+            dirPath: dir,
+            fileName: name,
+            isFile: true
+          })
+          await ipcApi.request('file.write', { filePath: `${dir}/${safeName}${MARKDOWN_EXT}`, data: content })
         })
       })
     )
@@ -402,7 +424,7 @@ async function createFolders(folders: Set<string>): Promise<void> {
 
   for (const folder of ordered) {
     try {
-      await window.api.file.mkdir(folder)
+      await ipcApi.request('file.mkdir', { dirPath: folder })
     } catch (error) {
       logger.error('Failed to create folder while uploading notes', error as Error)
       throw error

@@ -111,7 +111,10 @@ describe('automatic selected-text actions', () => {
       configurable: true,
       value: { writeText: vi.fn().mockResolvedValue(undefined) }
     })
-    window.api.quoteToMainWindow = vi.fn().mockResolvedValue(undefined)
+    window.api.ipcApi = {
+      ...window.api.ipcApi,
+      request: vi.fn().mockResolvedValue({ ok: true, data: undefined })
+    }
   })
 
   it('copies and quotes a completed selection without opening the context menu', async () => {
@@ -127,7 +130,7 @@ describe('automatic selected-text actions', () => {
 
     await selectText(content)
     await user.click(await screen.findByRole('button', { name: 'chat.message.quote' }))
-    expect(window.api.quoteToMainWindow).toHaveBeenCalledWith('Selected message text')
+    expect(window.api.ipcApi.request).toHaveBeenCalledWith('window.main.quote', { text: 'Selected message text' })
   })
 
   it('excludes editable content, outside selections, and selections crossing the scope boundary', async () => {
@@ -167,7 +170,9 @@ describe('automatic selected-text actions', () => {
     expect(await screen.findByRole('button', { name: 'chat.message.quote' })).toHaveTextContent(isMac ? '⌥J' : 'Alt+J')
     expect(fireEvent.keyDown(content, { key: 'Y', shiftKey: true, ctrlKey: !isMac, metaKey: isMac })).toBe(true)
     expect(fireEvent.keyDown(content, { key: 'j', altKey: true })).toBe(false)
-    expect(window.api.quoteToMainWindow).toHaveBeenCalledExactlyOnceWith('Selected message text')
+    expect(window.api.ipcApi.request).toHaveBeenCalledExactlyOnceWith('window.main.quote', {
+      text: 'Selected message text'
+    })
 
     unmount()
     MockUsePreferenceUtils.setPreferenceValue('shortcut.chat.message.quote_selection', { binding, enabled: false })
@@ -178,7 +183,7 @@ describe('automatic selected-text actions', () => {
       /^chat\.message\.quote$/
     )
     expect(fireEvent.keyDown(nextContent, { key: 'j', altKey: true })).toBe(true)
-    expect(window.api.quoteToMainWindow).toHaveBeenCalledTimes(1)
+    expect(window.api.ipcApi.request).toHaveBeenCalledTimes(1)
   })
 
   it('saves the captured quote and reply to the composer only after clicking Save', async () => {

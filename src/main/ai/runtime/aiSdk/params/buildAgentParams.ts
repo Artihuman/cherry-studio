@@ -481,6 +481,7 @@ async function resolveRequestToolSignals(
   hasAnyKnowledgeBase: boolean
   browserEnabled?: boolean
   computerUseEnabled?: boolean
+  androidEnabled?: boolean
 }> {
   let mcpIdList = request.mcpToolIds
   if (!mcpIdList && request.assistantId) {
@@ -500,6 +501,13 @@ async function resolveRequestToolSignals(
       assistant &&
       request.contextOwner !== 'caller' &&
       application.get('PreferenceService').get('app.computer_use.agent_control.enabled')
+    ),
+    androidEnabled: Boolean(
+      request.conversation.topicId &&
+      assistant &&
+      request.contextOwner !== 'caller' &&
+      assistant.settings.enableAndroid !== false &&
+      application.get('PreferenceService').get('app.android.agent_control.enabled')
     ),
     hasAnyKnowledgeBase: resolveHasAnyKnowledgeBase()
   }
@@ -528,7 +536,7 @@ export async function resolveTools(
   mcpResourceServerIds: ReadonlySet<string>
   mcpServerIds: ReadonlySet<string>
 }> {
-  const { mcpToolIds, mcpResourceServerIds, hasAnyKnowledgeBase, browserEnabled, computerUseEnabled } =
+  const { mcpToolIds, mcpResourceServerIds, hasAnyKnowledgeBase, browserEnabled, computerUseEnabled, androidEnabled } =
     signals ?? (await resolveRequestToolSignals(request, assistant))
   if (mcpToolIds.size) {
     // Reconcile selected tool ids against every active server's cache-only catalog,
@@ -542,6 +550,7 @@ export async function resolveTools(
     paintingModel: paintingModel ?? undefined,
     browserEnabled,
     computerUseEnabled,
+    androidEnabled,
     mcpToolIds,
     mcpResourceServerIds,
     hasFileAttachments,

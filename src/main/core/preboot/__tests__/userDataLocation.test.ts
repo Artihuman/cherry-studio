@@ -1,3 +1,4 @@
+import os from 'node:os'
 import { join, resolve as resolvePath } from 'node:path'
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -115,7 +116,10 @@ function stubBootConfig(store: BootConfigStore = {}) {
 }
 
 function stubFs(opts: FsStubOptions = {}) {
-  const existsSync = vi.fn(opts.existsSyncImpl ?? (() => true))
+  // Default: nothing exists. The data-root resolver probes for a `.portable`
+  // marker and for a legacy profile, so "everything exists" would silently make
+  // every packaged test adopt a marker root.
+  const existsSync = vi.fn(opts.existsSyncImpl ?? (() => false))
   const accessSync = vi.fn(opts.accessSyncImpl ?? (() => undefined))
   const mkdirSync = vi.fn()
   // isUsableDataDir() gates on statSync().isDirectory(); default to a directory.
@@ -323,10 +327,14 @@ describe('resolveUserDataLocation', () => {
       const { resolveUserDataLocation } = await loadModule()
       resolveUserDataLocation()
 
-      expect(mkdirSync).toHaveBeenCalledWith('/private/tmp/cherry-profile/userData', { recursive: true })
-      expect(mkdirSync).toHaveBeenCalledWith('/private/tmp/cherry-profile/home/temp', { recursive: true })
-      expect(setPathMock).toHaveBeenCalledWith('temp', '/private/tmp/cherry-profile/home/temp')
-      expect(setPathMock).toHaveBeenCalledWith('userData', '/private/tmp/cherry-profile/userData')
+      // Built with path.join, not written as POSIX literals: the module
+      // normalises the profile root, so on Windows the same input yields
+      // backslash-separated paths.
+      const profileRoot = join('/private/tmp/cherry-profile')
+      expect(mkdirSync).toHaveBeenCalledWith(join(profileRoot, 'userData'), { recursive: true })
+      expect(mkdirSync).toHaveBeenCalledWith(join(profileRoot, 'home', 'temp'), { recursive: true })
+      expect(setPathMock).toHaveBeenCalledWith('temp', join(profileRoot, 'home', 'temp'))
+      expect(setPathMock).toHaveBeenCalledWith('userData', join(profileRoot, 'userData'))
       expect(bootConfigGetMock).not.toHaveBeenCalled()
     })
 
@@ -346,7 +354,9 @@ describe('resolveUserDataLocation', () => {
       stubConstants({ isLinux: false, isWin: false, isPortable: false })
       stubElectron({ exePath: resolvePath('/mock/exe') })
       stubBootConfig({ 'app.user_data_path': { [resolvePath('/mock/exe')]: resolvePath('/custom/data') } })
-      stubFs({ existsSyncImpl: () => true, accessSyncImpl: () => undefined })
+      // Precise on purpose: a blanket "everything exists" would also fake a
+      // `.portable` marker, and constants.ts would then add its own redirects.
+      stubFs({ existsSyncImpl: (p) => p === resolvePath('/custom/data'), accessSyncImpl: () => undefined })
       const { resolveUserDataLocation } = await loadModule()
       resolveUserDataLocation()
       expect(setPathMock).toHaveBeenCalledWith('userData', resolvePath('/custom/data'))
@@ -411,7 +421,76 @@ describe('resolveUserDataLocation', () => {
       const { resolveUserDataLocation } = await loadModule()
       resolveUserDataLocation()
       expect(setPathMock).toHaveBeenCalledWith('userData', join('D:\\PortableApps\\CherryStudio', 'data'))
-      expect(setPathMock).toHaveBeenCalledTimes(1)
+      // constants.ts redirects temp/crashDumps when it is evaluated, so count
+      // only the userData call this module owns.
+      expect(setPathMock.mock.calls.filter(([name]) => name === 'userData')).toHaveLength(1)
+    })
+
+    it('BootConfig empty + isPortable=true but portable folder unwritable: falls back to the Electron default', async () => {
+      vi.stubEnv('PORTABLE_EXECUTABLE_DIR', 'D:\\PortableApps\\CherryStudio')
+      stubConstants({ isLinux: false, isWin: true, isPortable: true })
+      stubElectron({ exePath: 'D:\\PortableApps\\CherryStudio\\Cherry Studio.exe' })
+      stubBootConfig({ 'app.user_data_path': {} })
+      stubFs({
+        accessSyncImpl: () => {
+          throw new Error('EACCES: permission denied')
+        }
+      })
+      const { resolveUserDataLocation } = await loadModule()
+      resolveUserDataLocation()
+      // No redirect at all: userData, temp and crashDumps all stay on the
+      // Electron defaults rather than failing every write on read-only media.
+      expect(setPathMock).not.toHaveBeenCalled()
+    })
+
+    it('packaged + marker on a system-drive machine: userData lands beside the marker, not on C:', async () => {
+      const root = join('D:\\Apps\\CherryStudio')
+      const marker = join(root, '.portable')
+      stubConstants({ isLinux: false, isWin: true, isPortable: false })
+      stubElectron({ exePath: join(root, 'Cherry Studio.exe') })
+      stubBootConfig({ 'app.user_data_path': {} })
+      const { mkdirSync } = stubFs({ existsSyncImpl: (p) => p === marker })
+
+      const { resolveUserDataLocation } = await loadModule()
+      resolveUserDataLocation()
+
+      const dataPath = join(root, 'data')
+      expect(mkdirSync).toHaveBeenCalledWith(dataPath, { recursive: true })
+      expect(setPathMock).toHaveBeenCalledWith('userData', dataPath)
+    })
+
+    it('packaged + marker but an existing profile on the machine: marker ignored, no silent data switch', async () => {
+      const root = join('D:\\Apps\\CherryStudio')
+      stubConstants({ isLinux: false, isWin: true, isPortable: false })
+      stubElectron({ exePath: join(root, 'Cherry Studio.exe') })
+      stubBootConfig({ 'app.user_data_path': {} })
+      // Legacy profile exists and no cherry-home beside the marker has been
+      // initialised: adopting the marker here would make every existing chat
+      // disappear from the user's point of view.
+      stubFs({
+        existsSyncImpl: (p) => p === join(root, '.portable') || p === join(os.homedir(), '.cherrystudio')
+      })
+
+      const { resolveUserDataLocation } = await loadModule()
+      resolveUserDataLocation()
+
+      expect(setPathMock).not.toHaveBeenCalled()
+    })
+
+    it('packaged + marker whose cherry-home is already initialised: adopted even with a legacy profile', async () => {
+      const root = join('D:\\Apps\\CherryStudio')
+      stubConstants({ isLinux: false, isWin: true, isPortable: false })
+      stubElectron({ exePath: join(root, 'Cherry Studio.exe') })
+      stubBootConfig({ 'app.user_data_path': {} })
+      stubFs({
+        existsSyncImpl: (p) =>
+          p === join(root, '.portable') || p === join(root, 'cherry-home') || p === join(os.homedir(), '.cherrystudio')
+      })
+
+      const { resolveUserDataLocation } = await loadModule()
+      resolveUserDataLocation()
+
+      expect(setPathMock).toHaveBeenCalledWith('userData', join(root, 'data'))
     })
 
     it('BootConfig empty + non-portable: no-op (falls through to Electron default)', async () => {

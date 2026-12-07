@@ -346,6 +346,9 @@ const Chat: FC<Props> = (props) => {
               browserEnabled={
                 !!assistantContext.assistant && assistantContext.assistant.settings.enableBrowser !== false
               }
+              androidEnabled={
+                !!assistantContext.assistant && assistantContext.assistant.settings.enableAndroid !== false
+              }
             />
           </>
         ) : undefined

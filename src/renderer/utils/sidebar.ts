@@ -76,6 +76,10 @@ const SIDEBAR_APP_DEFINITIONS = [
     resolveUrl: ({ defaultPaintingProvider }) => `/app/paintings/${defaultPaintingProvider}`
   },
   {
+    id: 'canvas',
+    routePrefix: '/app/canvas'
+  },
+  {
     id: 'marketplace',
     routePrefix: '/app/marketplace'
   },

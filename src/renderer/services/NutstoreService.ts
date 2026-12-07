@@ -7,6 +7,7 @@ import { type CreateDirectoryOptions } from 'webdav'
 import { preferenceService } from '@data/PreferenceService'
 import { loggerService } from '@logger'
 import i18n from '@renderer/i18n/resolver'
+import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import { getLocalizedBackupErrorMessage } from '@renderer/utils/backup'
 import type { WebDavConfig } from '@shared/types/backup'
@@ -31,7 +32,7 @@ async function getNutstoreToken(showMessage = true) {
 }
 
 async function createNutstoreConfig(nutstoreToken: string): Promise<WebDavConfig | null> {
-  const result = await window.api.nutstore.decryptToken(nutstoreToken)
+  const result = await ipcApi.request('nutstore.decrypt_token', { token: nutstoreToken })
   if (!result) {
     logger.warn('Invalid nutstore token')
     return null
@@ -59,7 +60,7 @@ export async function checkConnection() {
     return false
   }
 
-  const isSuccess = await window.api.backup.checkWebdavConnection({
+  const isSuccess = await ipcApi.request('backup.webdav.check_connection', {
     ...config,
     webdavPath: '/'
   })
@@ -91,7 +92,7 @@ export async function backupToNutstore({ customFileName = '' }: { customFileName
   const maxBackups = await preferenceService.get('data.backup.nutstore.max_backups')
 
   try {
-    const { result: isSuccess, cleanupFailed } = await window.api.backup.backupToWebdav({
+    const { result: isSuccess, cleanupFailed } = await ipcApi.request('backup.webdav.backup', {
       ...config,
       fileName: finalFileName,
       maxBackups,
@@ -132,7 +133,7 @@ export async function restoreFromNutstore(fileName?: string) {
     throw new Error('Nutstore credentials are unavailable')
   }
 
-  await window.api.backup.restoreFromWebdav({ ...config, fileName })
+  await ipcApi.request('backup.webdav.restore', { ...config, fileName })
   logger.info('[Nutstore] Backup restore staged, app will restart')
 }
 
@@ -146,5 +147,5 @@ export async function createDirectory(path: string, options?: CreateDirectoryOpt
     return
   }
 
-  await window.api.backup.createDirectory(config, path, options)
+  await ipcApi.request('backup.webdav.create_directory', { config, path, options })
 }

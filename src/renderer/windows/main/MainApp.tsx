@@ -14,11 +14,10 @@ import { ConversationNotificationRuntime } from '@renderer/components/Conversati
 import { DictationShortcutHost } from '@renderer/components/DictationShortcutHost'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
 import { FileEditSessionProvider } from '@renderer/components/FileEditSessionProvider'
-import { AppShell } from '@renderer/components/layout/AppShell'
-import { TabsProvider } from '@renderer/components/layout/TabsProvider'
 import { MandatoryGateProvider } from '@renderer/components/MandatoryGateProvider'
 import { McpInteractionHost } from '@renderer/components/McpInteractionHost'
 import { PopupHost } from '@renderer/components/PopupHost'
+import { TabsProvider } from '@renderer/components/shell/TabsProvider'
 import { ThemeProvider } from '@renderer/components/ThemeProvider'
 import ToastHost from '@renderer/components/ToastHost'
 import { VoicePlaybackHost } from '@renderer/components/VoicePlaybackHost'
@@ -34,6 +33,7 @@ import { getSidebarDefaultLandingUrl } from '@renderer/utils/sidebar'
 import { WindowFileEditRecovery } from '@renderer/windows/WindowFileEditRecovery'
 import type { Tab } from '@shared/data/cache/cacheValueTypes'
 
+import { AppShell } from './AppShell'
 import { useAppUpdateHandler } from './hooks/useAppUpdateHandler'
 import { useAutoBackupEvents } from './hooks/useAutoBackupEvents'
 import { useCherryCloudSubscriptionReminder } from './hooks/useCherryCloudSubscriptionReminder'
@@ -48,7 +48,7 @@ function MainContentReady(): null {
     const logo = document.getElementById('spinner')
     if (logo) {
       logo.remove()
-      // oxlint-disable-next-line syntax/no-restricted-syntax -- Paired with the startup timer in index.html.
+      // eslint-disable-next-line no-restricted-syntax -- Paired with the startup timer in index.html.
       console.timeEnd('init')
     }
     void ipcApi.request('window.main.report_startup_state', 'mounted')

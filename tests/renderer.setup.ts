@@ -144,6 +144,10 @@ vi.stubGlobal('electron', {
   }
 })
 vi.stubGlobal('api', {
+  // `preload.ts` bridges process facts plus named methods only — no raw ipcRenderer.
+  app: { logToMain: vi.fn().mockResolvedValue(undefined) },
+  python: { onExecutionRequest: vi.fn(() => () => {}), respond: vi.fn() },
+  tab: { moveWindow: vi.fn() },
   file: {
     selectFolder: vi.fn().mockResolvedValue(null),
     read: vi.fn().mockResolvedValue('[]'),
@@ -153,7 +157,9 @@ vi.stubGlobal('api', {
   // module-level `ipcApi.on(...)` side effects (e.g. the renderer notification singleton)
   // don't crash tests that transitively import them without a local `@renderer/ipc` mock.
   ipcApi: {
-    request: vi.fn().mockResolvedValue(undefined),
+    // The typed facade unwraps an IpcResult envelope; a bare undefined is a malformed
+    // response and would turn every unmocked route into a spurious INTERNAL error.
+    request: vi.fn().mockResolvedValue({ ok: true, data: undefined }),
     on: vi.fn(() => () => {})
   }
 })
@@ -288,6 +294,15 @@ vi.mock('@cherrystudio/ui', async () => {
         : null,
     InputNumber,
     InputGroupInputNumber,
+    SearchInput: ({ value, onChange, onClear, clearLabel, ...props }: Record<string, any>) =>
+      React.createElement(
+        'div',
+        null,
+        React.createElement('input', { type: 'search', value, onChange, ...props }),
+        onClear && clearLabel && value
+          ? React.createElement('button', { type: 'button', 'aria-label': clearLabel, onClick: onClear })
+          : null
+      ),
     Input: ({ hasError, 'aria-invalid': ariaInvalid, className, list, ...props }) =>
       React.createElement('input', {
         ...props,

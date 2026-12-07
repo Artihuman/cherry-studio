@@ -40,6 +40,7 @@ import { PowerService } from '@main/core/power/PowerService'
 import { SchedulerService } from '@main/core/scheduler/SchedulerService'
 import { UtilityProcessManager } from '@main/core/utilityProcess/UtilityProcessManager'
 import { WindowManager } from '@main/core/window/WindowManager'
+import { AndroidEmulatorService } from '@main/features/android'
 import { ApiGatewayService } from '@main/features/apiGateway/ApiGatewayService'
 import { BrowserSessionService } from '@main/features/browser'
 import { FileProcessingService, TesseractRuntimeService } from '@main/features/fileProcessing'
@@ -207,6 +208,7 @@ export const services = {
   WebSearchService,
   WebviewService,
   BrowserSessionService,
+  AndroidEmulatorService,
   OAuthRuntimeService,
   MainWindowService,
   NotificationService,

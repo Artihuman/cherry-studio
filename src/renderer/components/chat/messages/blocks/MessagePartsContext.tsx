@@ -8,7 +8,7 @@
 import type { ReactNode } from 'react'
 import { createContext, use, useMemo } from 'react'
 
-import { type MessagePartRows, messagePartsAt } from '@renderer/utils/message/messagePartRows'
+import { type MessagePartRows, messagePartsAt } from '@renderer/utils/message'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
 // Parts Context — primary message rendering data source

@@ -1,7 +1,16 @@
 import type { Transport } from '@modelcontextprotocol/client'
 import { JSONRPCMessageSchema } from '@modelcontextprotocol/core'
 import { AppBridge } from '@modelcontextprotocol/ext-apps/app-bridge'
-import { app, nativeTheme, session, webContents, type WebContents, type WebPreferences } from 'electron'
+import {
+  app,
+  ipcMain,
+  nativeTheme,
+  session,
+  webContents,
+  type IpcMainEvent,
+  type WebContents,
+  type WebPreferences
+} from 'electron'
 
 import { application } from '@application'
 import { assistantDataService } from '@data/services/AssistantService'
@@ -65,7 +74,9 @@ export class McpAppViewService extends BaseService {
         }
       })
     )
-    this.ipcOn(mcpAppGuestMessage, (event, raw: unknown) => {
+    // A guest channel, so it registers natively: the sender is authenticated as a
+    // tracked MCP App guest below, which `validateSender` would reject outright.
+    const onGuestMessage = (event: IpcMainEvent, raw: unknown) => {
       const view = [...this.views.values()].find((view) => view.guest === event.sender)
       if (
         !view ||
@@ -81,7 +92,9 @@ export class McpAppViewService extends BaseService {
       } catch (error) {
         logger.debug('Invalid MCP App bridge message', { error })
       }
-    })
+    }
+    ipcMain.on(mcpAppGuestMessage, onGuestMessage)
+    this.registerDisposable(() => ipcMain.removeListener(mcpAppGuestMessage, onGuestMessage))
   }
 
   protected async onStop() {

@@ -24,7 +24,7 @@ vi.mock('@renderer/utils/tabIcons', () => ({
   emojiTabIcon: (emoji?: string | null) => (emoji ? `icon:${emoji}` : undefined)
 }))
 
-import { TabIdProvider } from '@renderer/components/layout/TabIdProvider'
+import { TabIdProvider } from '@renderer/components/shell/TabIdProvider'
 import { type TabSelfVisuals, useTabSelfVisuals } from '@renderer/hooks/tab/useTabSelfVisuals'
 
 function TabVisualsWriter({ children, ...visuals }: TabSelfVisuals & { children?: ReactNode }) {

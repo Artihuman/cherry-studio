@@ -1,4 +1,4 @@
-import { createComposerSecureRandomId } from '@renderer/utils/message/composerFileTokenSource'
+import { createComposerSecureRandomId } from '@renderer/utils/message'
 
 import type { ComposerDraftToken } from './tokens'
 

@@ -81,6 +81,7 @@ export const AssistantSettingsSchema = z.object({
   // -- Tool use --
   mcpMode: McpModeSchema,
   enableBrowser: z.boolean().optional(),
+  enableAndroid: z.boolean().optional(),
   maxToolCalls: z.number().int().positive(),
   enableMaxToolCalls: z.boolean(),
 

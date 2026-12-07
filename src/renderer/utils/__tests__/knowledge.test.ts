@@ -1,10 +1,12 @@
 import { describe, expect, it, vi } from 'vitest'
 
 import type { ExportableMessage } from '@renderer/types/messageExport'
+import type * as MessageUtils from '@renderer/utils/message'
 
 import { CONTENT_TYPES, processMessageContent } from '../knowledge'
 
-vi.mock('@renderer/utils/message/getTopicMessages', () => ({
+vi.mock('@renderer/utils/message', async (importOriginal) => ({
+  ...(await importOriginal<typeof MessageUtils>()),
   getTopicMessages: vi.fn()
 }))
 

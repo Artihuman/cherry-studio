@@ -194,7 +194,7 @@ this.registerDisposable(someEmitter.on('event', handler))    // Disposable objec
 this.registerDisposable(() => externalBus.off('topic', fn))  // Cleanup function
 ```
 
-`ipcHandle()`, `ipcOn()`, and `registerInterval()` all return a `Disposable` registered through this same channel — IPC handlers and recurring timers are not separate cleanup categories.
+`registerInterval()` and every native IPC removal callback (`registerDisposable(() => ipcMain.removeHandler(...))`) ride this same channel — IPC handlers and recurring timers are not separate cleanup categories.
 
 Cleanup flow:
 

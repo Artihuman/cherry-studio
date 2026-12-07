@@ -1,4 +1,5 @@
 import { loggerService } from '@logger'
+import { ipcApi } from '@renderer/ipc'
 import { flattenTreeToFiles } from '@renderer/services/NotesTreeService'
 import type { NotesTreeNode } from '@renderer/types/note'
 
@@ -91,7 +92,7 @@ export async function searchFileContent(
       return null
     }
 
-    const content = await window.api.file.readExternal(node.externalPath)
+    const content = await ipcApi.request('file.read_external', { filePath: node.externalPath })
 
     if (!content) {
       return null

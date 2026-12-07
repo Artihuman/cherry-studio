@@ -493,8 +493,8 @@ const HtmlArtifactViewContent = memo(function HtmlArtifactViewContent({
   }
   const handleOpenExternal = async () => {
     try {
-      const tempPath = await window.api.file.createTempFile('artifacts-preview.html')
-      await window.api.file.write(tempPath, html)
+      const tempPath = await ipcApi.request('file.create_temp_file', { fileName: 'artifacts-preview.html' })
+      await ipcApi.request('file.write', { filePath: tempPath, data: html })
       await ipcApi.request('system.shell.open_path', tempPath)
     } catch (error) {
       logger.error('Failed to open HTML artifact externally', error as Error)
@@ -504,7 +504,7 @@ const HtmlArtifactViewContent = memo(function HtmlArtifactViewContent({
   const handleDownload = async () => {
     try {
       const fileName = `${getFileNameFromHtmlTitle(title) || 'html-artifact'}.html`
-      const savedPath = await window.api.file.save(fileName, html)
+      const savedPath = await ipcApi.request('file.save', { path: fileName, content: html })
       if (!savedPath) return
 
       toast.success(t('message.download.success'))

@@ -1,6 +1,6 @@
 import { getToolName, isToolUIPart } from 'ai'
 
-import { getDisplayComposerTokens } from '@renderer/utils/message/composerTokens'
+import { getDisplayComposerTokens } from '@renderer/utils/message'
 import { REPORT_ARTIFACTS_TOOL_NAME } from '@shared/ai/builtinTools'
 import type { CherryMessagePart } from '@shared/data/types/message'
 import { readCherryMeta } from '@shared/data/types/uiParts'
@@ -160,8 +160,7 @@ export function isInlineLayoutPart(part: CherryMessagePart): boolean {
 
 function projectOrderedMessageParts(
   entries: readonly PartEntry[],
-  keepIntermediateAssistantText: boolean,
-  visibleAnswer?: { start: number; end: number }
+  keepIntermediateAssistantText: boolean
 ): MessagePartLayoutItem[] {
   const lastProcessIndex = entries.findLastIndex(({ part }) => isVisibleProcessPart(part))
   const items: MessagePartLayoutItem[] = []
@@ -180,7 +179,6 @@ function projectOrderedMessageParts(
     inlineValue = associated || (part.type !== 'text' && isSubstantiveAnswerPart(part))
     if (
       (position > lastProcessIndex && !(part.type === 'data-error' && process.length)) ||
-      (visibleAnswer && position >= visibleAnswer.start && position <= visibleAnswer.end) ||
       associated ||
       isInlineLayoutPart(part) ||
       (keepIntermediateAssistantText && part.type === 'text')
@@ -289,18 +287,5 @@ export function projectCompletedMessageParts(
       !isHiddenPart(entry.part) && !isEmptyContentPart(entry.part) && !isProcessFillerText(entries, position, false)
     )
   })
-  const lastNonReasoningPosition = content.findLastIndex(
-    ({ part }) => part.type !== 'reasoning' && part.type !== 'data-agent-session-fork'
-  )
-  const lastNonReasoningPart = content[lastNonReasoningPosition]?.part
-  let visibleAnswer: { start: number; end: number } | undefined
-  if (lastNonReasoningPart?.type === 'text' && isSubstantiveAnswerPart(lastNonReasoningPart)) {
-    let start = lastNonReasoningPosition
-    while (content[start - 1]?.part.type === 'text') start--
-    visibleAnswer = { start, end: lastNonReasoningPosition }
-  }
-  return {
-    items: projectOrderedMessageParts(content, keepIntermediateAssistantText, visibleAnswer),
-    reportEntries
-  }
+  return { items: projectOrderedMessageParts(content, keepIntermediateAssistantText), reportEntries }
 }

@@ -1,7 +1,7 @@
 import { createContext, type ReactNode, useMemo } from 'react'
 
 import { useProjectedToolParts } from '@renderer/hooks/agent/useAgentToolParts'
-import { messagePartsAt, type MessagePartRows, PartOverrides } from '@renderer/utils/message/messagePartRows'
+import { type MessagePartRows, messagePartsAt, PartOverrides } from '@renderer/utils/message'
 import type { ProjectionTarget } from '@shared/ai/messageProjection'
 import type { CherryMessagePart } from '@shared/data/types/message'
 

@@ -1,4 +1,4 @@
-import { Handle, type NodeProps, Position } from '@xyflow/react'
+import { type NodeProps, Handle, Position } from '@xyflow/react'
 import dayjs from 'dayjs'
 import { memo, useCallback, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -10,7 +10,7 @@ import { MessageContentProvider } from '@renderer/components/chat/messages/Messa
 import { toMessageListItem } from '@renderer/components/chat/messages/utils/messageListItem'
 import { EmptyState, LoadingState } from '@renderer/components/chat/primitives'
 import { useTimer } from '@renderer/hooks/useTimer'
-import { sharedMessageToUIMessage, uiMessagesToPartsMap } from '@renderer/utils/message/messageProjection'
+import { sharedMessageToUIMessage, uiMessagesToPartsMap } from '@renderer/utils/message'
 import { cn } from '@renderer/utils/style'
 import type { MessageRole, MessageStatus } from '@shared/data/types/message'
 

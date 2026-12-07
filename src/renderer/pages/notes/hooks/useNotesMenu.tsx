@@ -101,7 +101,7 @@ export const useNotesMenu = ({
 
   const handleObsidianExport = useCallback(async (node: NotesTreeNode) => {
     const [content, { default: ObsidianExportPopup }] = await Promise.all([
-      window.api.file.readExternal(node.externalPath),
+      ipcApi.request('file.read_external', { filePath: node.externalPath }),
       import('@renderer/components/ObsidianExportPopup')
     ])
     await ObsidianExportPopup.show({ title: node.name, processingMethod: '1', rawContent: content })

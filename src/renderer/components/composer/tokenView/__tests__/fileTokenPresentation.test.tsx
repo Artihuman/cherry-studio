@@ -2,7 +2,7 @@ import { render } from '@testing-library/react'
 import type { ReactElement } from 'react'
 import { describe, expect, it } from 'vitest'
 
-import type { ComposerAttachment } from '@renderer/utils/message/composerAttachment'
+import type { ComposerAttachment } from '@renderer/utils/message'
 import { type AbsoluteFilePath, FILE_TYPE } from '@shared/types/file'
 
 import { getFileTokenPresentation } from '../fileTokenPresentation'

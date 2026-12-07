@@ -1,6 +1,6 @@
 import type { ErrorDetailContentProps } from '@renderer/components/ErrorDetailModal'
 import type { ExportMessagesToObsidian } from '@renderer/types/messageExport'
-import type { MessagePartRows } from '@renderer/utils/message/messagePartRows'
+import type { MessagePartRows } from '@renderer/utils/message'
 import type { DoctorSubjectRef } from '@shared/types/doctor'
 
 import type {

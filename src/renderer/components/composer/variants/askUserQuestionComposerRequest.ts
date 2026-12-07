@@ -8,7 +8,7 @@ import {
 } from '@renderer/components/chat/messages/tools/shared/agentToolTypes'
 import { APPROVAL_REQUESTED } from '@renderer/components/chat/messages/tools/toolResponse'
 import type { MessageToolApprovalMatch } from '@renderer/components/chat/messages/types'
-import { messagePartEntries, type MessagePartRows } from '@renderer/utils/message/messagePartRows'
+import { messagePartEntries, type MessagePartRows } from '@renderer/utils/message'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
 export type AskUserQuestionComposerRequest = {

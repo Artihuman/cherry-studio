@@ -51,7 +51,8 @@ export const windowRequestSchemas = {
     input: z.enum(['mounted', 'painted', 'failed']),
     output: z.void()
   }),
-  'window.main.reload': defineRoute({ input: z.void(), output: z.void() })
+  'window.main.reload': defineRoute({ input: z.void(), output: z.void() }),
+  'window.main.quote': defineRoute({ input: z.object({ text: z.string() }), output: z.void() })
 }
 
 // ── Event: main→renderer pushes (pure types, never parsed) ──
@@ -62,4 +63,5 @@ export type WindowEventSchemas = {
   'window.fullscreen_changed': boolean
   // Payload = the initData passed to open()/pushInitData(); opaque, consumer casts.
   'window.reused': unknown
+  'window.quote': string
 }

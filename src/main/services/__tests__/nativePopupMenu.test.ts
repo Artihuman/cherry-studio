@@ -29,7 +29,7 @@ vi.mock('electron', () => ({
   Menu: menuMock
 }))
 
-import type { IpcMainInvokeEvent } from 'electron'
+import type { BrowserWindow } from 'electron'
 
 import type { NativePopupMenuModel } from '@shared/types/command'
 
@@ -55,25 +55,16 @@ const latestTemplate = () => {
 }
 
 describe('showNativePopupMenu', () => {
-  let sender: {
-    send: ReturnType<typeof vi.fn<(...args: any[]) => any>>
-    isDestroyed: ReturnType<typeof vi.fn<(...args: any[]) => any>>
-  }
-  let event: IpcMainInvokeEvent
+  const targetWindow = windowMock as unknown as BrowserWindow
 
   beforeEach(() => {
     vi.clearAllMocks()
-    sender = {
-      send: vi.fn(),
-      isDestroyed: vi.fn(() => false)
-    }
-    event = { sender } as unknown as IpcMainInvokeEvent
   })
 
   const neverExecute: ExecuteCommand = () => false
 
   it('builds a native menu from a resolved menu model', () => {
-    void showNativePopupMenu(event, createModel(), { x: 10, y: 20 }, neverExecute)
+    void showNativePopupMenu(targetWindow, createModel(), { x: 10, y: 20 }, neverExecute)
 
     expect(menuMock.buildFromTemplate).toHaveBeenCalledWith([
       expect.objectContaining({
@@ -87,30 +78,28 @@ describe('showNativePopupMenu', () => {
   })
 
   it('returns renderer command clicks to the caller', async () => {
-    const result = showNativePopupMenu(event, createModel(), undefined, neverExecute)
+    const result = showNativePopupMenu(targetWindow, createModel(), undefined, neverExecute)
 
     const template = latestTemplate()
     template[0].click?.()
 
     await expect(result).resolves.toEqual({ type: 'command', command: 'topic.create' })
-    expect(sender.send).not.toHaveBeenCalled()
   })
 
   it('executes commands in main when the executeCommand callback handles them', async () => {
     const executeCommand = vi.fn<ExecuteCommand>(() => true)
-    const result = showNativePopupMenu(event, createModel(), undefined, executeCommand)
+    const result = showNativePopupMenu(targetWindow, createModel(), undefined, executeCommand)
 
     const template = latestTemplate()
     template[0].click?.()
 
     await expect(result).resolves.toBeUndefined()
     expect(executeCommand).toHaveBeenCalledWith('topic.create', windowMock)
-    expect(sender.send).not.toHaveBeenCalled()
   })
 
   it('returns disabled commands to the caller instead of silently swallowing them', async () => {
     const executeCommand = vi.fn<ExecuteCommand>(() => false)
-    const result = showNativePopupMenu(event, createModel(), undefined, executeCommand)
+    const result = showNativePopupMenu(targetWindow, createModel(), undefined, executeCommand)
 
     const template = latestTemplate()
     template[0].click?.()
@@ -121,7 +110,7 @@ describe('showNativePopupMenu', () => {
 
   it('returns custom menu item clicks to the caller', async () => {
     const result = showNativePopupMenu(
-      event,
+      targetWindow,
       {
         location: 'chat.input.tools.context',
         items: [{ type: 'custom', id: 'tool:web-search', label: 'Web Search', checked: true }]
@@ -140,7 +129,7 @@ describe('showNativePopupMenu', () => {
 
   it('returns custom submenu item clicks to the caller', async () => {
     const result = showNativePopupMenu(
-      event,
+      targetWindow,
       {
         location: 'topic.context',
         items: [
@@ -166,7 +155,7 @@ describe('showNativePopupMenu', () => {
 
   it('rejects invalid menu payloads', () => {
     void showNativePopupMenu(
-      event,
+      targetWindow,
       { items: [{ type: 'command', command: 'unknown.command' }] },
       undefined,
       neverExecute
@@ -177,8 +166,8 @@ describe('showNativePopupMenu', () => {
   })
 
   it('rejects app and tray menu payloads because they are not popup menus', () => {
-    void showNativePopupMenu(event, { ...createModel(), location: 'app.menu' }, undefined, neverExecute)
-    void showNativePopupMenu(event, { ...createModel(), location: 'tray.menu' }, undefined, neverExecute)
+    void showNativePopupMenu(targetWindow, { ...createModel(), location: 'app.menu' }, undefined, neverExecute)
+    void showNativePopupMenu(targetWindow, { ...createModel(), location: 'tray.menu' }, undefined, neverExecute)
 
     expect(menuMock.buildFromTemplate).not.toHaveBeenCalled()
   })
@@ -188,8 +177,7 @@ describe('showNativePopupMenu', () => {
       throw new Error('build failed')
     })
 
-    const result = showNativePopupMenu(event, createModel(), undefined, neverExecute)
-
+    const result = showNativePopupMenu(targetWindow, createModel(), undefined, neverExecute)
     await expect(result).resolves.toBeUndefined()
     expect(loggerMock.error).toHaveBeenCalledWith('Failed to show native command popup menu', expect.any(Error))
   })

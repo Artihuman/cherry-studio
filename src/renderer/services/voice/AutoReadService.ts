@@ -1,7 +1,7 @@
 import i18n from '@renderer/i18n/resolver'
 import { toast } from '@renderer/services/toast'
 import type { ExecutionContentUpdate } from '@renderer/types/message'
-import { getTextFromParts, joinMessageText } from '@renderer/utils/message/partsHelpers'
+import { getTextFromParts, joinMessageText } from '@renderer/utils/message'
 import { SpeechInputKind, SpeechOutputKind } from '@shared/ai/voice'
 import type { CherryUIMessage } from '@shared/data/types/message'
 import type { VoiceErrorReason } from '@shared/ipc/errors/voice'

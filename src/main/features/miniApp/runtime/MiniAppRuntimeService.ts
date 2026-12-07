@@ -9,7 +9,7 @@
 import path from 'node:path'
 
 import { eq } from 'drizzle-orm'
-import { session, webContents } from 'electron'
+import { ipcMain, session, webContents } from 'electron'
 
 import { application } from '@application'
 import { miniAppInstallationTable } from '@data/db/schemas/miniApp'
@@ -117,20 +117,25 @@ export class MiniAppRuntimeService extends BaseService {
   /**
    * The service's ONE `onReady` — every mini-app wiring lands here.
    *
-   * All of it belongs here rather than at module load: `ipcOn`/`ipcHandle` are
-   * auto-cleaned on stop/destroy, and recovery needs DbService (a BeforeReady
-   * service, so it is up by the time this runs).
+   * All of it belongs here rather than at module load: the registrations below
+   * are tracked via `registerDisposable` and auto-cleaned on stop/destroy, and
+   * recovery needs DbService (a BeforeReady service, so it is up by the time
+   * this runs).
    */
 
   protected async onReady(): Promise<void> {
-    // 1. Capability bridge.
-    this.ipcHandle(MINI_APP_BRIDGE_CHANNEL, async (event, payload) => {
+    // 1. Capability bridge. Guests are authenticated by webContents id inside
+    //    `handleBridgeRequest` — `validateSender` rejects every webview at the
+    //    IpcApi entrance on purpose, so this channel registers natively.
+    const onBridgeRequest = async (event: Electron.IpcMainInvokeEvent, payload: unknown) => {
       const requestId = (payload as { requestId?: string })?.requestId
       const emit = (chunk: string) => {
         if (requestId) event.sender.send(MINI_APP_STREAM_CHANNEL, { requestId, chunk })
       }
       return handleBridgeRequest(event.sender.id, payload, emit)
-    })
+    }
+    ipcMain.handle(MINI_APP_BRIDGE_CHANNEL, onBridgeRequest)
+    this.registerDisposable(() => ipcMain.removeHandler(MINI_APP_BRIDGE_CHANNEL))
 
     // 2. Host-pushed locale changes — `languagechange` does not fire for
     //    an `acceptLanguages` change, measured on Electron 41.

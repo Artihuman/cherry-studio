@@ -3,7 +3,7 @@ import { useState } from 'react'
 import { expect, it, vi } from 'vitest'
 
 import i18n from '@renderer/i18n/resolver'
-import type { ComposerAttachment } from '@renderer/utils/message/composerAttachment'
+import type { ComposerAttachment } from '@renderer/utils/message'
 import type { FileEntry } from '@shared/data/types/file'
 
 import { usePaintingComposerInputFiles } from '../../hooks/usePaintingComposerInputFiles'

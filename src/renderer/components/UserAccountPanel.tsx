@@ -25,8 +25,8 @@ import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
 import { formatQuotaPercent, getLowestRemainingPercent } from '@renderer/utils/cherryCloudQuota'
 import { isEmoji } from '@renderer/utils/naming'
 
-import { AppearanceMenu } from './layout/AppearanceMenu'
 import { NotificationCenterButton } from './NotificationCenter'
+import { AppearanceMenu } from './shell/AppearanceMenu'
 
 export function UserAccountPanel({
   onRequestClose,

@@ -1,4 +1,4 @@
-import { concat, single, type Range } from '@renderer/utils/message/projectionRange'
+import { type Range, concat, single } from '@renderer/utils/message'
 
 export interface Runs<T extends { key: string }> {
   first: T

@@ -6,7 +6,7 @@ import { useMemo, useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { QuickPanelProvider } from '@renderer/components/QuickPanel'
-import type { ComposerAttachment } from '@renderer/utils/message/composerAttachment'
+import type { ComposerAttachment } from '@renderer/utils/message'
 import type { CreateTreeIpcResult, SerializedTreeNode } from '@shared/utils/file'
 
 import ComposerSurface from '../ComposerSurfaceRuntime'

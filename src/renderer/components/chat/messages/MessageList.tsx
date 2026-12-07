@@ -1,7 +1,7 @@
 import {
   type ComponentProps,
-  lazy,
   type ReactNode,
+  lazy,
   memo,
   Suspense,
   useCallback,
@@ -21,7 +21,7 @@ import { useTimer } from '@renderer/hooks/useTimer'
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
 import { removeSpecialCharactersForFileName } from '@renderer/utils/file'
 import { dataUrlToBlob } from '@renderer/utils/image'
-import { messagePartsAt } from '@renderer/utils/message/messagePartRows'
+import { messagePartsAt } from '@renderer/utils/message'
 import { classNames } from '@renderer/utils/style'
 import type { MultiModelMessageStyle } from '@shared/data/preference/preferenceTypes'
 import type { CherryMessagePart } from '@shared/data/types/message'

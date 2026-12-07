@@ -18,13 +18,16 @@ vi.mock('@data/DataApiService', () => ({
   }
 }))
 
-vi.stubGlobal('window', {
-  api: {
-    file: {
-      getPhysicalPath: mockGetPhysicalPath
+vi.mock('@renderer/ipc', () => ({
+  ipcApi: {
+    request: (route: string, payload: unknown) => {
+      if (route === 'file.get_physical_path') {
+        return mockGetPhysicalPath(payload)
+      }
+      throw new Error(`Unexpected IPC route: ${route}`)
     }
   }
-})
+}))
 
 describe('paintingMappers', () => {
   const file: FileMetadata = {

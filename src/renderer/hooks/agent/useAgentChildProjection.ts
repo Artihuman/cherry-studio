@@ -2,8 +2,7 @@ import { useCallback, useMemo, useState, useSyncExternalStore } from 'react'
 
 import { useConversationHistoryQuery } from '@renderer/hooks/useConversationHistoryQuery'
 import { messageProjectionService } from '@renderer/services/aiTransport'
-import { createPartsByMessageId } from '@renderer/utils/message/exportView'
-import { replyParts } from '@renderer/utils/message/messagePartRows'
+import { createPartsByMessageId, replyParts } from '@renderer/utils/message'
 
 export function useAgentChildProjection(sessionId: string, toolCallId: string | undefined, active: boolean) {
   const target = useMemo(

@@ -132,7 +132,6 @@ export class MainWindowService extends BaseService {
 
     this.registerWindowShortcuts()
     this.registerContextMenu()
-    this.registerIpcHandlers()
   }
 
   private registerWindowShortcuts() {
@@ -186,12 +185,6 @@ export class MainWindowService extends BaseService {
       throw new Error('Main window does not exist or has been destroyed')
     }
     return mainWindow
-  }
-
-  private registerIpcHandlers() {
-    this.ipcHandle(IpcChannel.App_QuoteToMain, (event, text: string) => {
-      this.quoteToMainWindow(text, event.sender)
-    })
   }
 
   /** Set the main window's minimum size (window.main.set_minimum_size). */
@@ -1013,12 +1006,12 @@ export class MainWindowService extends BaseService {
       const sourceWindow = this.resolveQuoteSourceWindow(sourceWebContents)
       if (sourceWindow) {
         quoteTarget = `source window ${sourceWindow.id}`
-        // The source window already has a composer mounted with the same App_QuoteToMain
+        // The source window already has a composer mounted with the same window.quote
         // listener, so sending here inserts the quote into that window.
         // Deliberately no Dock-visibility side effects: quoting into a detached
         // window must not undo the user's close-to-tray choice (macOS keeps the
         // Dock icon hidden while Main stays hidden; the tray still shows the app).
-        sourceWindow.webContents.send(IpcChannel.App_QuoteToMain, text)
+        sourceWindow.webContents.send(IpcChannel.IpcApi_Event, 'window.quote', text)
         return
       }
 
@@ -1031,7 +1024,7 @@ export class MainWindowService extends BaseService {
           // gap (e.g. user quits via tray), and sending to destroyed webContents
           // would throw outside the enclosing try/catch.
           if (!mainWindow.isDestroyed()) {
-            mainWindow.webContents.send(IpcChannel.App_QuoteToMain, text)
+            mainWindow.webContents.send(IpcChannel.IpcApi_Event, 'window.quote', text)
           }
         }, 100)
       }

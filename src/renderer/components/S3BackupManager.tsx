@@ -16,6 +16,7 @@ import {
   Spinner,
   Tooltip
 } from '@cherrystudio/ui'
+import { ipcApi } from '@renderer/ipc'
 import { restoreFromS3 } from '@renderer/services/BackupService'
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
@@ -57,7 +58,7 @@ export function S3BackupManager({ visible, onClose, s3Config, restoreMethod }: S
 
     setLoading(true)
     try {
-      const files = await window.api.backup.listS3Files({
+      const files = await ipcApi.request('backup.s3.list', {
         ...s3Config,
         endpoint,
         region,
@@ -137,16 +138,19 @@ export function S3BackupManager({ visible, onClose, s3Config, restoreMethod }: S
     try {
       // 依次删除选中的文件
       for (const key of selectedRowKeys) {
-        await window.api.backup.deleteS3File(key.toString(), {
-          ...s3Config,
-          endpoint,
-          region,
-          bucket,
-          accessKeyId,
-          secretAccessKey,
-          autoSync: false,
-          syncInterval: 0,
-          maxBackups: 0
+        await ipcApi.request('backup.s3.delete', {
+          fileName: key.toString(),
+          config: {
+            ...s3Config,
+            endpoint,
+            region,
+            bucket,
+            accessKeyId,
+            secretAccessKey,
+            autoSync: false,
+            syncInterval: 0,
+            maxBackups: 0
+          }
         })
       }
       toast.success(t('settings.data.s3.manager.delete.success.multiple', { count: selectedRowKeys.length }))
@@ -177,16 +181,19 @@ export function S3BackupManager({ visible, onClose, s3Config, restoreMethod }: S
 
     setDeleting(true)
     try {
-      await window.api.backup.deleteS3File(fileName, {
-        ...s3Config,
-        endpoint,
-        region,
-        bucket,
-        accessKeyId,
-        secretAccessKey,
-        autoSync: false,
-        syncInterval: 0,
-        maxBackups: 0
+      await ipcApi.request('backup.s3.delete', {
+        fileName,
+        config: {
+          ...s3Config,
+          endpoint,
+          region,
+          bucket,
+          accessKeyId,
+          secretAccessKey,
+          autoSync: false,
+          syncInterval: 0,
+          maxBackups: 0
+        }
       })
       toast.success(t('settings.data.s3.manager.delete.success.single'))
       await fetchBackupFiles()

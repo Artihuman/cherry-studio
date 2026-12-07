@@ -3,7 +3,7 @@ import type { ReactNode } from 'react'
 
 import { loggerService } from '@logger'
 import { FileIcon } from '@renderer/components/icons/FileIcon'
-import type { ComposerAttachment } from '@renderer/utils/message/composerAttachment'
+import type { ComposerAttachment } from '@renderer/utils/message'
 import { AbsoluteFilePathSchema, FILE_TYPE } from '@shared/types/file'
 import { fileUrlToPath, toSafeFileUrl } from '@shared/utils/file'
 

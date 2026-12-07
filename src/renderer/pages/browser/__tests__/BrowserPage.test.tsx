@@ -7,7 +7,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { WebviewTag } from 'electron'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { TabIdProvider } from '@renderer/components/layout/TabIdProvider'
+import { TabIdProvider } from '@renderer/components/shell/TabIdProvider'
 import { Route as BrowserRoute } from '@renderer/routes/app/browser'
 import { getDefaultValue } from '@shared/data/preference/preferenceUtils'
 

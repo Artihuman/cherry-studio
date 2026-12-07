@@ -49,9 +49,12 @@ import type { Assistant } from '@renderer/types/assistant'
 import type { ExportMessagesToObsidian } from '@renderer/types/messageExport'
 import type { Topic } from '@renderer/types/topic'
 import { formatErrorMessageWithPrefix, isAbortError } from '@renderer/utils/error'
-import { createComposerRichClipboardContentFromParts } from '@renderer/utils/message/composerClipboard'
-import { getComposerTextFromParts } from '@renderer/utils/message/composerTokens'
-import { type MessagePartRows, messagePartsAt } from '@renderer/utils/message/messagePartRows'
+import {
+  createComposerRichClipboardContentFromParts,
+  getComposerTextFromParts,
+  type MessagePartRows,
+  messagePartsAt
+} from '@renderer/utils/message'
 import { translateText } from '@renderer/utils/translate'
 import type { TranslateLangCode } from '@shared/data/preference/preferenceTypes'
 import type { CherryUIMessage } from '@shared/data/types/message'

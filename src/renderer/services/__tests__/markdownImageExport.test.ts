@@ -3,7 +3,7 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { preferenceService } from '@data/PreferenceService'
 import { toast } from '@renderer/services/toast'
 import type { MessageExportView } from '@renderer/types/messageExport'
-import { getTopicMessages } from '@renderer/utils/message/getTopicMessages'
+import { getTopicMessages } from '@renderer/utils/message'
 
 import {
   exportMessageAsMarkdown,
@@ -33,7 +33,10 @@ beforeAll(() => {
   }
 })
 
-vi.mock('@renderer/utils/message/getTopicMessages', () => ({
+import type * as MessageUtils from '@renderer/utils/message'
+
+vi.mock('@renderer/utils/message', async (importOriginal) => ({
+  ...(await importOriginal<typeof MessageUtils>()),
   getTopicMessages: vi.fn()
 }))
 

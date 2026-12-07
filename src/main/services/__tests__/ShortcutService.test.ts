@@ -23,6 +23,7 @@ const {
   selectionServiceMock,
   quickAssistantServiceMock,
   commandServiceMock,
+  ipcApiServiceMock,
   globalShortcutMock
 } = vi.hoisted(() => ({
   windowServiceMock: {
@@ -44,6 +45,9 @@ const {
   commandServiceMock: {
     execute: vi.fn()
   },
+  ipcApiServiceMock: {
+    broadcastToType: vi.fn()
+  },
   globalShortcutMock: {
     register: vi.fn(),
     unregister: vi.fn()
@@ -57,7 +61,8 @@ vi.mock('@application', async () => {
     WindowManager: windowManagerMock,
     SelectionService: selectionServiceMock,
     QuickAssistantService: quickAssistantServiceMock,
-    CommandService: commandServiceMock
+    CommandService: commandServiceMock,
+    IpcApiService: ipcApiServiceMock
   } as any)
 })
 
@@ -87,7 +92,6 @@ vi.mock('electron', () => ({
 import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 
 import { WindowType } from '@main/core/window/types'
-import { IpcChannel } from '@shared/IpcChannel'
 
 import { ShortcutService } from '../ShortcutService'
 
@@ -425,15 +429,11 @@ describe('ShortcutService', () => {
 
     await (service as any).onInit()
 
-    expect(windowManagerMock.broadcastToType).toHaveBeenCalledWith(
-      WindowType.Main,
-      IpcChannel.Shortcut_RegistrationConflict,
-      {
-        key: 'shortcut.app.window.show',
-        accelerator: 'CommandOrControl+0',
-        hasConflict: true
-      }
-    )
+    expect(ipcApiServiceMock.broadcastToType).toHaveBeenCalledWith(WindowType.Main, 'shortcut.registration_conflict', {
+      key: 'shortcut.app.window.show',
+      accelerator: 'CommandOrControl+0',
+      hasConflict: true
+    })
   })
 
   it('does not notify repeatedly for the same shortcut conflict', async () => {
@@ -444,13 +444,13 @@ describe('ShortcutService', () => {
     globalShortcutMock.register.mockImplementation((accelerator: string) => accelerator !== 'CommandOrControl+0')
 
     await (service as any).onInit()
-    windowManagerMock.broadcastToType.mockClear()
+    ipcApiServiceMock.broadcastToType.mockClear()
 
     ;(service as any).reregisterShortcuts()
 
-    expect(windowManagerMock.broadcastToType).not.toHaveBeenCalledWith(
+    expect(ipcApiServiceMock.broadcastToType).not.toHaveBeenCalledWith(
       WindowType.Main,
-      IpcChannel.Shortcut_RegistrationConflict,
+      'shortcut.registration_conflict',
       expect.objectContaining({
         key: 'shortcut.app.window.show',
         hasConflict: true

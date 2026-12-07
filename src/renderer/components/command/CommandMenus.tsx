@@ -1,4 +1,3 @@
-import { Slot } from '@radix-ui/react-slot'
 import React, { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import {
@@ -35,6 +34,7 @@ import {
   useResolvedCommandMenu
 } from '@renderer/hooks/command'
 import { useCloseBeforeAction } from '@renderer/hooks/useCloseBeforeAction'
+import { ipcApi } from '@renderer/ipc'
 import { getCommandShortcutLabel, hasStaticMenuContributions } from '@renderer/utils/command'
 import { isMac, platform } from '@renderer/utils/platform'
 import type {
@@ -793,7 +793,7 @@ function FullCommandContextMenu({
             return
           }
 
-          return window.api.command.showNativePopupMenu(nativeModel as never, anchor).then((result) => {
+          return ipcApi.request('command.show_popup_menu', { model: nativeModel, anchor }).then((result) => {
             if (extraItemsRequestIdRef.current !== requestId || !request.isCurrent()) {
               return
             }
@@ -1252,7 +1252,7 @@ function FullCommandPopupMenu({
       const request = beginNativeRequest(event.target)
       onOpenChange?.(true)
       try {
-        const result = await window.api.command.showNativePopupMenu(model, anchor)
+        const result = await ipcApi.request('command.show_popup_menu', { model, anchor })
         if (!request.isCurrent()) return
         if (result?.type === 'command') {
           request.origin.execute(result.command)
@@ -1346,9 +1346,19 @@ function FullCommandPopupMenu({
   }
 
   if (mode === 'native') {
-    // Attach the popup handler to the trigger itself so its stopPropagation still works.
+    // asChild clone preserves the trigger's own onClick (e.g. stopPropagation) while
+    // attaching the native-popup handler on the same element — wrapping in a parent
+    // span would be blocked by the child's stopPropagation.
     if (React.isValidElement(children)) {
-      return <Slot onClick={(event) => !event.defaultPrevented && void handleNativeClick(event)}>{children}</Slot>
+      const childProps = (children.props ?? {}) as { onClick?: (event: React.MouseEvent) => void }
+      return React.cloneElement(children as React.ReactElement<{ onClick?: (event: React.MouseEvent) => void }>, {
+        onClick: (event: React.MouseEvent) => {
+          childProps.onClick?.(event)
+          if (!event.defaultPrevented) {
+            void handleNativeClick(event)
+          }
+        }
+      })
     }
     return <>{children}</>
   }

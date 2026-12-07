@@ -1,9 +1,9 @@
 import { Activity, type CSSProperties, useCallback, useEffect, useRef } from 'react'
 
 import { WindowFrameProvider } from '@renderer/components/chat/shell/WindowFrameContext'
-import { TabRouter } from '@renderer/components/layout/TabRouter'
 import MiniAppTabsPool from '@renderer/components/MiniApp/MiniAppTabsPool'
 import { ResourceViewSourceProvider } from '@renderer/components/ResourceViewSourceProvider'
+import { TabRouter } from '@renderer/components/shell/TabRouter'
 import { WINDOW_CONTROLS_OVERLAY_WIDTH } from '@renderer/components/WindowControls'
 import { useCommandHandler } from '@renderer/hooks/command'
 import { useTabs } from '@renderer/hooks/tab'

@@ -26,6 +26,7 @@ import {
   SESSION_SEARCH_TOOL_NAME,
   SESSION_SEND_TOOL_NAME
 } from '@shared/ai/agentSessionDelivery'
+import { ANDROID_APPROVAL_REQUIRED_TOOL_NAMES, ANDROID_TOOL_NAMES } from '@shared/ai/androidTools'
 import {
   AGENT_CREATE_TOOL_NAME,
   ASSISTANT_CREATE_TOOL_NAME,
@@ -55,6 +56,7 @@ export const CHERRY_MCP_SERVER = {
   CHERRY_TOOLS: 'cherry-tools',
   BROWSER: 'browser',
   COMPUTER: 'computer',
+  ANDROID: 'android',
   AUTOMATION: 'automation',
   AGENT_MEMORY: 'agent-memory',
   SKILLS: 'skills',
@@ -160,5 +162,12 @@ export const MOUNTED_TOOL_POLICY_PROVIDERS: ReadonlyMap<string, () => BuiltinToo
   [
     CHERRY_MCP_SERVER.COMPUTER,
     () => computerUseToolDefinitions.map(({ name }) => tool(CHERRY_MCP_SERVER.COMPUTER, name, 'auto'))
+  ],
+  [
+    CHERRY_MCP_SERVER.ANDROID,
+    () =>
+      ANDROID_TOOL_NAMES.map((name) =>
+        tool(CHERRY_MCP_SERVER.ANDROID, name, ANDROID_APPROVAL_REQUIRED_TOOL_NAMES.has(name) ? 'required' : 'auto')
+      )
   ]
 ])

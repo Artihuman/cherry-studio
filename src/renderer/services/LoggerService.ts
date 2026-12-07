@@ -1,5 +1,4 @@
-/* oxlint-disable syntax/no-restricted-syntax */
-import { IpcChannel } from '@shared/IpcChannel'
+/* eslint-disable no-restricted-syntax */
 import type { ErrorObservation } from '@shared/types/errorReporting'
 import type { LogContextData, LogLevel, LogSourceWithContext } from '@shared/types/logger'
 import { LEVEL, LEVEL_MAP } from '@shared/types/logger'
@@ -220,7 +219,7 @@ export class LoggerService {
               }
             : item
         )
-        void window.electron.ipcRenderer.invoke(IpcChannel.App_LogToMain, source, level, message, serializedData)
+        void window.api.app.logToMain(source, level, message, serializedData)
         if (level === LEVEL.ERROR) {
           try {
             this.errorReporter?.({

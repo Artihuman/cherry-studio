@@ -20,6 +20,7 @@ import { KnowledgeBaseSelector } from '@renderer/components/KnowledgeBaseSelecto
 import CustomTag from '@renderer/components/tags/CustomTag'
 import { useKnowledgeBases } from '@renderer/hooks/useKnowledgeBase'
 import { useAddKnowledgeItems } from '@renderer/hooks/useKnowledgeItems'
+import { ipcApi } from '@renderer/ipc'
 import { getMessageTitle } from '@renderer/services/ExportService'
 import {
   analyzeMessagesContent,
@@ -337,7 +338,7 @@ const PopupContainer: React.FC<Props> = ({ dialogTitle, source, sourceTitle, ope
 
         let content = ''
         try {
-          content = await window.api.file.readExternal(note.externalPath)
+          content = await ipcApi.request('file.read_external', { filePath: note.externalPath })
         } catch (error) {
           logger.error('Failed to read note file:', error as Error)
           toast.error(t('chat.save.knowledge.error.note_read_failed'))

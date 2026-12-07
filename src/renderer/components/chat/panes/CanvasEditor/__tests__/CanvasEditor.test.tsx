@@ -40,8 +40,29 @@ vi.mock('react-i18next', () => ({
         'agent.preview_pane.canvas.audio': 'Audio',
         'agent.preview_pane.canvas.audio_files': 'Audio files',
         'agent.preview_pane.canvas.board': 'Canvas',
+        'agent.preview_pane.canvas.bring_to_front': 'Bring to front',
+        'agent.preview_pane.canvas.duplicate': 'Duplicate',
+        'agent.preview_pane.canvas.duplicate_failed': 'Unable to duplicate the item.',
+        'agent.preview_pane.canvas.empty_hint': 'Add a shape, some text, or import a diagram to get started.',
+        'agent.preview_pane.canvas.empty_title': 'This canvas is empty',
+        'agent.preview_pane.canvas.fit_view': 'Fit to canvas',
+        'agent.preview_pane.canvas.item_menu': 'Item actions',
+        'agent.preview_pane.canvas.pan': 'Pan canvas',
+        'agent.preview_pane.canvas.position_x': 'X',
+        'agent.preview_pane.canvas.position_y': 'Y',
+        'agent.preview_pane.canvas.redo': 'Redo',
+        'agent.preview_pane.canvas.send_to_back': 'Send to back',
+        'agent.preview_pane.canvas.tidy': 'Tidy layout',
+        'agent.preview_pane.canvas.undo': 'Undo',
+        'agent.preview_pane.canvas.zoom_in': 'Zoom in',
+        'agent.preview_pane.canvas.zoom_out': 'Zoom out',
+        'agent.preview_pane.canvas.zoom_reset': 'Reset zoom',
         'common.cancel': 'Cancel',
         'common.close': 'Close',
+        'common.next': 'Next',
+        'common.no_results': 'No results',
+        'common.previous': 'Previous',
+        'common.search': 'Search',
         'agent.preview_pane.canvas.connect_nodes': 'Connect nodes',
         'agent.preview_pane.canvas.connector': 'Connector',
         'agent.preview_pane.canvas.delete': 'Delete selected',
@@ -102,7 +123,7 @@ import {
 } from '../canvasDocument'
 import CanvasEditor, { sanitizeCanvasSvg } from '../CanvasEditor'
 
-function CanvasHarness({ initialDocument }: { initialDocument: CanvasDocument }) {
+function CanvasHarness({ initialDocument, readOnly }: { initialDocument: CanvasDocument; readOnly?: boolean }) {
   const [document, setDocument] = useState(initialDocument)
   return (
     <>
@@ -110,6 +131,7 @@ function CanvasHarness({ initialDocument }: { initialDocument: CanvasDocument })
         document={document}
         onChange={setDocument}
         workspacePath={AbsoluteFilePathSchema.parse('/workspace')}
+        readOnly={readOnly}
       />
       <output data-testid="canvas-output">{serializeCanvasDocument(document)}</output>
     </>
@@ -508,5 +530,290 @@ describe('CanvasEditor', () => {
     await act(async () => pending[0]('<svg xmlns="http://www.w3.org/2000/svg"><text>stale</text></svg>'))
     expect(preview.querySelector('svg')).toHaveTextContent('newest')
     expect(preview).not.toHaveTextContent('stale')
+  })
+
+  it('zooms the board and returns to 100% on reset', async () => {
+    const user = userEvent.setup()
+    render(<CanvasHarness initialDocument={createEmptyCanvasDocument()} />)
+    const board = screen.getByTestId('canvas-editor-board')
+    expect(board).toHaveAttribute('viewBox', '0 0 1200 800')
+
+    await user.click(screen.getByRole('button', { name: 'Zoom in' }))
+    const zoomed = board.getAttribute('viewBox')!.split(' ').map(Number)
+    expect(zoomed[2]).toBeLessThan(1200)
+    // The zoom stays centred on the board, so the origin moves inwards by half the change.
+    expect(zoomed[0]).toBeGreaterThan(0)
+
+    await user.click(screen.getByRole('button', { name: 'Reset zoom' }))
+    expect(board).toHaveAttribute('viewBox', '0 0 1200 800')
+  })
+
+  it('follows content added by an external edit without changing the zoom', () => {
+    const { rerender } = render(<CanvasEditor document={createEmptyCanvasDocument()} onChange={() => {}} />)
+    const board = screen.getByTestId('canvas-editor-board')
+    expect(board).toHaveAttribute('viewBox', '0 0 1200 800')
+
+    const updated = {
+      ...createEmptyCanvasDocument(),
+      revision: 2,
+      width: 2400,
+      height: 1400,
+      items: [
+        {
+          id: 'agent-node',
+          type: 'node' as const,
+          variant: 'flowchart' as const,
+          shape: 'rectangle' as const,
+          x: 2000,
+          y: 1000,
+          width: 200,
+          height: 100,
+          text: 'From agent'
+        }
+      ]
+    }
+    rerender(<CanvasEditor document={updated} onChange={() => {}} />)
+
+    expect(board).toHaveAttribute('viewBox', '1500 650 1200 800')
+  })
+
+  it('keeps read-only boards inspectable and navigable without allowing edits', async () => {
+    const user = userEvent.setup()
+    const initial = {
+      ...createEmptyCanvasDocument(),
+      items: [{ id: 'shape', type: 'rectangle' as const, x: 20, y: 30, width: 200, height: 100 }]
+    }
+    render(<CanvasHarness initialDocument={initial} readOnly />)
+    const board = screen.getByTestId('canvas-editor-board')
+    const surface = screen.getByTestId('canvas-board-surface')
+    Object.defineProperty(surface, 'getBoundingClientRect', {
+      configurable: true,
+      value: () => ({
+        left: 0,
+        top: 0,
+        width: 1200,
+        height: 800,
+        right: 1200,
+        bottom: 800,
+        x: 0,
+        y: 0,
+        toJSON: () => ({})
+      })
+    })
+
+    // A viewer can still select an item and see its disabled properties.
+    await user.click(screen.getByRole('button', { name: 'Rectangle 1' }))
+    expect(screen.getByLabelText('X')).toBeDisabled()
+
+    // Navigation is not an edit: wheel zoom must stay available.
+    fireEvent.wheel(surface, { deltaY: -100, ctrlKey: true, clientX: 600, clientY: 400 })
+    const zoomed = board.getAttribute('viewBox')!.split(' ').map(Number)
+    expect(zoomed[2]).toBeLessThan(1200)
+
+    expect(currentDocument()).toEqual(initial)
+  })
+
+  it('finds board text and steps through matches', async () => {
+    const user = userEvent.setup()
+    const initial = {
+      ...createEmptyCanvasDocument(),
+      items: [
+        { id: 'a', type: 'text' as const, x: 20, y: 30, width: 200, height: 60, text: 'hello world' },
+        {
+          id: 'b',
+          type: 'node' as const,
+          variant: 'flowchart' as const,
+          shape: 'rectangle' as const,
+          x: 400,
+          y: 30,
+          width: 200,
+          height: 60,
+          text: 'Hello again'
+        }
+      ]
+    }
+    render(<CanvasHarness initialDocument={initial} />)
+
+    await user.click(screen.getByRole('button', { name: 'Search' }))
+    await user.type(screen.getByRole('textbox', { name: 'Search' }), 'hello')
+
+    expect(screen.getByText('1/2')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Text item 1' })).toHaveAttribute('aria-pressed', 'true')
+
+    await user.click(screen.getByRole('button', { name: 'Next' }))
+    expect(screen.getByText('2/2')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Flowchart node 2' })).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  it('undoes and redoes an edit, and does not record a click that only selects', async () => {
+    const user = userEvent.setup()
+    const initial = {
+      ...createEmptyCanvasDocument(),
+      items: [{ id: 'shape', type: 'rectangle' as const, x: 20, y: 30, width: 200, height: 100 }]
+    }
+    render(<CanvasHarness initialDocument={initial} />)
+
+    // Selecting is not an edit, so there is nothing to undo yet.
+    await user.click(screen.getByRole('button', { name: 'Rectangle 1' }))
+    expect(screen.getByRole('button', { name: 'Undo' })).toBeDisabled()
+
+    await user.click(screen.getByRole('button', { name: 'Add text' }))
+    expect(currentDocument().items).toHaveLength(2)
+    expect(screen.getByRole('button', { name: 'Undo' })).toBeEnabled()
+
+    await user.click(screen.getByRole('button', { name: 'Undo' }))
+    expect(currentDocument().items).toHaveLength(1)
+
+    await user.click(screen.getByRole('button', { name: 'Redo' }))
+    expect(currentDocument().items).toHaveLength(2)
+  })
+
+  it('nudges the selection with the arrow keys and duplicates it with the command shortcut', async () => {
+    const user = userEvent.setup()
+    const initial = {
+      ...createEmptyCanvasDocument(),
+      items: [{ id: 'shape', type: 'rectangle' as const, x: 20, y: 30, width: 200, height: 100 }]
+    }
+    render(<CanvasHarness initialDocument={initial} />)
+    const surface = screen.getByTestId('canvas-board-surface')
+
+    await user.click(screen.getByRole('button', { name: 'Rectangle 1' }))
+    fireEvent.keyDown(surface, { key: 'ArrowRight' })
+    expect(currentDocument().items[0]).toMatchObject({ x: 21, y: 30 })
+    fireEvent.keyDown(surface, { key: 'ArrowDown', shiftKey: true })
+    expect(currentDocument().items[0]).toMatchObject({ x: 21, y: 40 })
+
+    fireEvent.keyDown(surface, { key: 'd', ctrlKey: true })
+    expect(currentDocument().items).toHaveLength(2)
+    expect(currentDocument().items[1]).toMatchObject({ type: 'rectangle', x: 45, y: 64 })
+  })
+
+  it('keeps board shortcuts working after a click hands focus back to the editor', async () => {
+    const user = userEvent.setup()
+    const initial = {
+      ...createEmptyCanvasDocument(),
+      items: [{ id: 'shape', type: 'rectangle' as const, x: 20, y: 30, width: 200, height: 100 }]
+    }
+    render(<CanvasHarness initialDocument={initial} />)
+
+    // Clicking a shape must leave the keyboard shortcuts reachable, not strand focus on the body.
+    await user.click(screen.getByRole('button', { name: 'Rectangle 1' }))
+    await user.keyboard('{Delete}')
+
+    expect(currentDocument().items).toHaveLength(0)
+  })
+
+  it('resizes the selection from its corner handle', async () => {
+    const user = userEvent.setup()
+    const initial = {
+      ...createEmptyCanvasDocument(),
+      items: [{ id: 'shape', type: 'rectangle' as const, x: 20, y: 30, width: 200, height: 100 }]
+    }
+    render(<CanvasHarness initialDocument={initial} />)
+    const board = screen.getByTestId('canvas-editor-board')
+    Object.defineProperty(board, 'getBoundingClientRect', {
+      configurable: true,
+      value: () => ({
+        bottom: 800,
+        height: 800,
+        left: 0,
+        right: 1200,
+        top: 0,
+        width: 1200,
+        x: 0,
+        y: 0,
+        toJSON: () => ({})
+      })
+    })
+
+    await user.click(screen.getByRole('button', { name: 'Rectangle 1' }))
+    const handle = screen.getByTestId('canvas-resize-handle')
+    fireEvent(handle, new MouseEvent('pointerdown', { bubbles: true, clientX: 220, clientY: 130 }))
+    fireEvent(board, new MouseEvent('pointermove', { bubbles: true, clientX: 280, clientY: 160 }))
+    fireEvent(board, new MouseEvent('pointerup', { bubbles: true, clientX: 280, clientY: 160 }))
+
+    expect(currentDocument().items[0]).toMatchObject({ width: 260, height: 130 })
+  })
+
+  it('shows alignment guides while a dragged item lines up with another', async () => {
+    const initial = {
+      ...createEmptyCanvasDocument(),
+      items: [
+        { id: 'anchor', type: 'rectangle' as const, x: 100, y: 100, width: 200, height: 100 },
+        { id: 'moving', type: 'rectangle' as const, x: 100, y: 400, width: 200, height: 100 }
+      ]
+    }
+    render(<CanvasHarness initialDocument={initial} />)
+    const board = screen.getByTestId('canvas-editor-board')
+    Object.defineProperty(board, 'getBoundingClientRect', {
+      configurable: true,
+      value: () => ({
+        bottom: 800,
+        height: 800,
+        left: 0,
+        right: 1200,
+        top: 0,
+        width: 1200,
+        x: 0,
+        y: 0,
+        toJSON: () => ({})
+      })
+    })
+
+    const moving = screen.getByRole('button', { name: 'Rectangle 2' })
+    fireEvent(moving, new MouseEvent('pointerdown', { bubbles: true, clientX: 150, clientY: 450 }))
+    // 3px off the anchor's left edge: close enough to snap, far enough to prove it did.
+    fireEvent(board, new MouseEvent('pointermove', { bubbles: true, clientX: 153, clientY: 450 }))
+
+    expect(document.querySelectorAll('[data-canvas-guide]')).toHaveLength(1)
+    expect(currentDocument().items.find((item) => item.id === 'moving')).toMatchObject({ x: 100 })
+
+    fireEvent(board, new MouseEvent('pointerup', { bubbles: true, clientX: 153, clientY: 450 }))
+    expect(document.querySelectorAll('[data-canvas-guide]')).toHaveLength(0)
+  })
+
+  it('tidies hand-placed diagram nodes into a layered layout', async () => {
+    const user = userEvent.setup()
+    const initial = {
+      ...createEmptyCanvasDocument(),
+      items: [
+        {
+          id: 'a',
+          type: 'node' as const,
+          variant: 'flowchart' as const,
+          shape: 'rectangle' as const,
+          x: 400,
+          y: 400,
+          width: 160,
+          height: 60,
+          text: 'A'
+        },
+        {
+          id: 'b',
+          type: 'node' as const,
+          variant: 'flowchart' as const,
+          shape: 'rectangle' as const,
+          x: 60,
+          y: 40,
+          width: 160,
+          height: 60,
+          text: 'B'
+        },
+        { id: 'edge', type: 'connector' as const, fromId: 'a', toId: 'b', style: 'arrow' as const }
+      ]
+    }
+    render(<CanvasHarness initialDocument={initial} />)
+
+    await user.click(screen.getByRole('button', { name: 'Tidy layout' }))
+
+    const [a, b] = currentDocument().items.filter((item) => item.type === 'node')
+    expect(a.id).toBe('a')
+    expect(b.y).toBeGreaterThan(a.y)
+    expect(currentDocument().items.filter((item) => item.type === 'connector')).toHaveLength(1)
+  })
+
+  it('tells the user how to start on an empty board', () => {
+    render(<CanvasHarness initialDocument={createEmptyCanvasDocument()} />)
+    expect(screen.getByText('This canvas is empty')).toBeInTheDocument()
   })
 })

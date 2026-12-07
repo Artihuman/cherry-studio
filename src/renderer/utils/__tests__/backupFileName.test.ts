@@ -27,19 +27,16 @@ describe('createDefaultBackupFileName', () => {
       resolveHostname = resolve
     })
 
-    vi.mocked(ipcApi.request).mockReturnValue(deviceType as never)
-    vi.stubGlobal('window', {
-      ...window,
-      api: {
-        ...window.api,
-        system: { ...window.api.system, getHostname: vi.fn(() => hostname) }
-      }
-    })
+    vi.mocked(ipcApi.request).mockImplementation(((route: string) => {
+      if (route === 'system.get_device_type') return deviceType
+      if (route === 'system.get_hostname') return hostname
+      return Promise.resolve('')
+    }) as never)
 
     const fileName = createDefaultBackupFileName()
 
     expect(ipcApi.request).toHaveBeenCalledWith('system.get_device_type')
-    expect(window.api.system.getHostname).toHaveBeenCalledOnce()
+    expect(ipcApi.request).toHaveBeenCalledWith('system.get_hostname')
 
     resolveHostname('macbook')
     resolveDeviceType('desktop')

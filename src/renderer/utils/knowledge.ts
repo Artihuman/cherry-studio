@@ -1,6 +1,6 @@
 import type { FileMetadata } from '@renderer/types/file'
 import type { ExportableMessage } from '@renderer/types/messageExport'
-import { getRenderableTextContent } from '@renderer/utils/message/find'
+import { getRenderableTextContent } from '@renderer/utils/message'
 import type { CherryMessagePart } from '@shared/data/types/message'
 import type { CodePartData } from '@shared/data/types/uiParts'
 

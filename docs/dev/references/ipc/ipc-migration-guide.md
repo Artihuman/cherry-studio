@@ -55,9 +55,9 @@ A legacy handler often `return`s an internal status the caller never reads — e
 | Lifecycle service (MCP / Knowledge / Window — registered in `serviceRegistry.ts`) | handler in `handlers/` delegating to `application.get('XxxService')`; logic + lifecycle stay in the service |
 | Non-lifecycle module (file topic, `printService`, `regionService`) | handler imports the module's curated entry (topic barrel or direct-import singleton) and delegates; never fabricate a lifecycle service to obtain a DI handle |
 
-## `BaseService.ipcHandle` / `ipcOn` Removal
+## `BaseService.ipcHandle` / `ipcOn` Removed
 
-These sugar methods are just `ipcMain.handle/on` + `registerDisposable(removeHandler/removeListener)` — no unique capability. After all services are migrated, remove them in a dedicated terminal PR. IPC registration then collapses to two kinds: (1) business → the single IpcApi channel; (2) infrastructure data subsystems (DataApi/Preference/Cache) → their own native `ipcMain.handle` + `registerDisposable`, like DataApi's `IpcAdapter`.
+The sugar methods were `ipcMain.handle/on` + `registerDisposable(removeHandler/removeListener)` with no unique capability, and they are now gone. IPC registration has exactly two kinds: (1) business capabilities → the single IpcApi channel; (2) infrastructure subsystems and webview-guest channels (DataApi / Preference / Cache / mini-app bridge / MCP App guest) → their own native `ipcMain.handle`/`ipcMain.on` + `registerDisposable`, each with an explicit gate of its own.
 
 ## `IpcChannel` Collapse
 
@@ -121,7 +121,7 @@ Does this R→M channel go through IpcApi?
 
 **Two hard conditions for a carve-out** (or it is a hole, not an exception):
 
-- **Still gated** — register with native `ipcMain.on` + `registerDisposable` + an explicit `validateSender` call (mirroring the explicit gates in DataApi's `IpcAdapter` and the Preference/Cache handlers). Do **not** use the `this.ipcOn` sugar (slated for removal, see above).
+- **Still gated** — register with native `ipcMain.on` + `registerDisposable` + an explicit `validateSender` call (mirroring the explicit gates in DataApi's `IpcAdapter` and the Preference/Cache handlers). The `this.ipcOn` sugar no longer exists, so there is nothing to fall back to.
 - **Still documented** — list it in [Not In Scope](#not-in-scope-for-ipcapi) below. A documented carve-out (like `Cache_Sync`) keeps the one-list exposure audit honest; an undocumented omission breaks it.
 
 **Scope discipline** — an exception is per channel, not per feature:
@@ -134,12 +134,17 @@ Does this R→M channel go through IpcApi?
 
 `window.api.shell.openExternal` delegates to `system.shell.open_external_website` through IpcApi; main validates the URL and confirms external-application links before opening them.
 
+`window.api` is the entire renderer surface. `preload.ts` bridges named methods plus read-only process facts on `window.electron`; the raw `ipcRenderer` / `webFrame` / `webUtils` handle is bridged nowhere. That is load-bearing, not tidiness: a single `ipcRenderer` on `window` would let any script that reaches the page (model output, MCP tool result, webview content) call every main handler directly, bypassing the schema and sender gates above. The two one-shot system windows (`legacyUpgrade`, `userDataRelocation`) load `preload/simplest.ts`, which still bridges the full handle because they run before the normal lifecycle — their renderer code reaches it through `src/renderer/windows/simplestBridge.ts`, the one documented exception.
+
 ## Not In Scope For IpcApi
 
 | Item | Stays in |
 |---|---|
 | `Tab_MoveWindow` (per-frame R→M drag; native `ipcMain.on` + own `validateSender`) | `SubWindowService` (escape hatch) |
-| `webUtils.getPathForFile` (preload calls Electron directly, not IPC) | `window.electron` |
+| `webUtils.getPathForFile` (preload calls Electron directly, not IPC) | `window.api.file` |
 | `preference.onChanged`, `dataApi.onDataChanged` | their own subsystems |
-| `Cache_Sync` / `Cache_SyncBatch` / `Cache_GetAllShared` | Cache subsystem |
+| `Preference_Get` / `Preference_Set` / `Preference_GetMultipleRaw` / `Preference_SetMultiple` / `Preference_GetAll` / `Preference_Subscribe` (native `ipcMain.handle` + own `validateSender`) | `PreferenceService` |
+| `Cache_Sync` / `Cache_SyncBatch` / `Cache_GetAllShared` (native `ipcMain` + own `validateSender`) | Cache subsystem |
+| `MINI_APP_BRIDGE_CHANNEL` (webview guest, identity resolved from webContents id) | `MiniAppRuntimeService` / `bridge.ts` |
+| `mcpAppGuestMessage` (tracked MCP App guest; shell-URL + top-frame check) | `McpAppViewService` |
 | `Python_ExecutionRequest` / `Python_ExecutionResponse` | Python renderer-as-server reverse RPC |

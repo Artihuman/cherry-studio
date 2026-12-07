@@ -19,7 +19,7 @@ import {
 } from '../../ChannelAdapter'
 import { isSlashCommand, SLASH_COMMANDS } from '../../constants'
 import { FlushController } from '../../FlushController'
-import { splitMarkdownMessage } from '../../utils'
+import { splitMessage } from '../../utils'
 
 const DISCORD_API_BASE = 'https://discord.com/api/v10'
 const DISCORD_MAX_LENGTH = 2000
@@ -86,7 +86,6 @@ class DiscordStreamingController {
   constructor(
     private readonly discordChannelId: string,
     private readonly apiRequest: DiscordAdapter['apiRequest'],
-    private readonly postRemaining: (chunks: string[]) => Promise<void>,
     private readonly log: Record<string, (msg: string, meta?: Record<string, unknown>) => void>
   ) {
     this.flush = new FlushController(() => this.performFlush())
@@ -115,25 +114,36 @@ class DiscordStreamingController {
 
     await this.flush.waitForFlush()
 
-    const [first, ...remaining] = splitMarkdownMessage(finalText, DISCORD_MAX_LENGTH)
     try {
-      await this.editMessage(first)
+      this.currentText = finalText
+      await this.editMessage(finalText)
+      return true
     } catch (error) {
       this.log.warn('Failed to finalize Discord stream', {
         error: error instanceof Error ? error.message : String(error)
       })
       return false
     }
-    // The draft already holds the first chunk. A failed continuation must not replay the whole reply.
-    await this.postRemaining(remaining)
-    return true
   }
 
-  error(errorMessage: string): Promise<boolean> {
-    const displayText = this.currentText
-      ? `${this.currentText}\n\n---\n**Error**: ${errorMessage}`
-      : `**Error**: ${errorMessage}`
-    return this.complete(displayText)
+  async error(errorMessage: string): Promise<void> {
+    if (this._completed) return
+    this._completed = true
+    this.flush.complete()
+
+    if (this.messageCreationPromise) await this.messageCreationPromise
+    if (!this.messageId) return
+
+    await this.flush.waitForFlush()
+
+    try {
+      const displayText = this.currentText
+        ? `${this.currentText}\n\n---\n**Error**: ${errorMessage}`
+        : `**Error**: ${errorMessage}`
+      await this.editMessage(displayText)
+    } catch {
+      // Best-effort error update
+    }
   }
 
   dispose(): void {
@@ -158,7 +168,7 @@ class DiscordStreamingController {
     try {
       const response = await this.apiRequest(`${DISCORD_API_BASE}/channels/${this.discordChannelId}/messages`, {
         method: 'POST',
-        body: { content: this.previewText() || '...' }
+        body: { content: this.currentText || '...' }
       })
       const data = (await response.json()) as { id?: string }
       this.messageId = data.id ?? null
@@ -169,14 +179,14 @@ class DiscordStreamingController {
     }
   }
 
-  private previewText(): string {
-    const text = this.currentText
-    return text.length > DISCORD_MAX_LENGTH
-      ? text.slice(0, clampSurrogateBoundary(text, DISCORD_MAX_LENGTH - 3)) + '...'
-      : text
-  }
-
-  private async editMessage(content: string): Promise<void> {
+  private async editMessage(text: string): Promise<void> {
+    if (!this.messageId) return
+    // Discord messages max 2000 chars — truncate with indicator if needed,
+    // keeping any surrogate pair at the cut whole so we don't send a lone surrogate.
+    const content =
+      text.length > DISCORD_MAX_LENGTH
+        ? text.slice(0, clampSurrogateBoundary(text, DISCORD_MAX_LENGTH - 3)) + '...'
+        : text
     await this.apiRequest(`${DISCORD_API_BASE}/channels/${this.discordChannelId}/messages/${this.messageId}`, {
       method: 'PATCH',
       body: { content }
@@ -186,7 +196,7 @@ class DiscordStreamingController {
   private async performFlush(): Promise<void> {
     if (!this.messageId) return
     try {
-      await this.editMessage(this.previewText() || t('common.channel_processing'))
+      await this.editMessage(this.currentText || t('common.channel_processing'))
     } catch {
       // Swallow flush errors — FlushController will reflush if needed
     }
@@ -687,18 +697,18 @@ class DiscordAdapter extends ChannelAdapter {
 
   // oxlint-disable-next-line no-unused-vars -- abstract method signature
   async sendMessage(chatId: string, text: string, _opts?: SendMessageOptions): Promise<void> {
-    await this.postChunks(chatId.split(':')[1], splitMarkdownMessage(text, DISCORD_MAX_LENGTH))
-  }
+    const chunks = splitMessage(text, DISCORD_MAX_LENGTH)
+    const channelId = chatId.split(':')[1]
 
-  private async postChunks(channelId: string, chunks: string[], continuing = false): Promise<void> {
     for (let i = 0; i < chunks.length; i++) {
-      if (continuing || i > 0) {
-        await new Promise((resolve) => setTimeout(resolve, continuing ? DISCORD_STREAM_THROTTLE_MS : 100))
-      }
       await this.apiRequest(`${DISCORD_API_BASE}/channels/${channelId}/messages`, {
         method: 'POST',
         body: { content: chunks[i] }
       })
+
+      if (i < chunks.length - 1) {
+        await new Promise((resolve) => setTimeout(resolve, 100))
+      }
     }
   }
 
@@ -719,12 +729,7 @@ class DiscordAdapter extends ChannelAdapter {
     const discordChannelId = chatId.split(':')[1]
     let controller = this.streamingControllers.get(chatId)
     if (!controller || controller.completed) {
-      controller = new DiscordStreamingController(
-        discordChannelId,
-        this.apiRequest.bind(this),
-        (chunks) => this.postChunks(discordChannelId, chunks, true),
-        this.log
-      )
+      controller = new DiscordStreamingController(discordChannelId, this.apiRequest.bind(this), this.log)
       this.streamingControllers.set(chatId, controller)
     }
     await controller.onText(fullText)
@@ -736,7 +741,7 @@ class DiscordAdapter extends ChannelAdapter {
     try {
       return await controller.complete(finalText)
     } finally {
-      if (this.streamingControllers.get(chatId) === controller) this.streamingControllers.delete(chatId)
+      this.streamingControllers.delete(chatId)
     }
   }
 
@@ -749,11 +754,11 @@ class DiscordAdapter extends ChannelAdapter {
     const controller = this.streamingControllers.get(chatId)
     if (!controller) return false
     try {
-      if (!options?.suppressDelivery) return await controller.error(error)
-      controller.dispose()
+      if (options?.suppressDelivery) controller.dispose()
+      else await controller.error(error)
       return true
     } finally {
-      if (this.streamingControllers.get(chatId) === controller) this.streamingControllers.delete(chatId)
+      this.streamingControllers.delete(chatId)
     }
   }
 

@@ -1,10 +1,14 @@
 import { messageProjectionService } from '@renderer/services/aiTransport'
 import type { MessageExportView } from '@renderer/types/messageExport'
-import { buildCitationPartsRegistry, getPriorCitationParts } from '@renderer/utils/message/citations'
-import type { ComposerRichClipboardContent } from '@renderer/utils/message/composerClipboard'
-import { createComposerRichClipboardContentFromPartGroups } from '@renderer/utils/message/composerClipboard'
-import { getComposerTextFromParts } from '@renderer/utils/message/composerTokens'
-import { type MessagePartRows, messagePartsAt } from '@renderer/utils/message/messagePartRows'
+import {
+  buildCitationPartsRegistry,
+  type ComposerRichClipboardContent,
+  createComposerRichClipboardContentFromPartGroups,
+  getComposerTextFromParts,
+  getPriorCitationParts,
+  type MessagePartRows,
+  messagePartsAt
+} from '@renderer/utils/message'
 
 import type { MessageListItem } from '../types'
 import { createMessageExportView } from './messageListItem'

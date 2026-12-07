@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { PartOverrides } from '@renderer/utils/message/messagePartRows'
+import { PartOverrides } from '@renderer/utils/message'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
 import type { MessageListItem } from '../../types'

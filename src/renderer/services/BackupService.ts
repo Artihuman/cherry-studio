@@ -62,21 +62,23 @@ type ManualBackupOptions = { customFileName?: string }
 
 export async function backup(skipBackupFile = false) {
   const filename = `cherry-studio.${dayjs().format('YYYYMMDDHHmm')}.zip`
-  const selectFolder = await window.api.file.selectFolder()
+  const selectFolder = await ipcApi.request('file.select_folder_dialog', {})
   if (selectFolder) {
     // Use the direct compatibility archive with the selected full or slim resource set.
-    await window.api.backup.backup(filename, selectFolder, skipBackupFile)
+    await ipcApi.request('backup.backup', { fileName: filename, destinationPath: selectFolder, skipBackupFile })
     toast.success(i18n.t('message.backup.success'))
   }
 }
 
 export async function restore() {
   // notificationService is imported as a module-level singleton
-  const file = await window.api.file.open({ filters: [{ name: '备份文件', extensions: ['zip'] }] })
+  const file = await ipcApi.request('file.open_dialog', {
+    options: { filters: [{ name: '备份文件', extensions: ['zip'] }] }
+  })
 
   if (file) {
     try {
-      await window.api.backup.restore(file.filePath)
+      await ipcApi.request('backup.restore', { path: file.filePath })
 
       void notificationService.send({
         id: uuid(),
@@ -132,7 +134,7 @@ export async function backupToWebdav({ customFileName = '' }: ManualBackupOption
 
   // 上传文件 - Use direct backup method (copy IndexedDB/LocalStorage directories)
   try {
-    const { result: success, cleanupFailed } = await window.api.backup.backupToWebdav({
+    const { result: success, cleanupFailed } = await ipcApi.request('backup.webdav.backup', {
       webdavHost,
       webdavUser,
       webdavPass,
@@ -178,7 +180,7 @@ export async function restoreFromWebdav(fileName?: string) {
       webdavPath: 'data.backup.webdav.path',
       webdavAllowSelfSignedTls: 'data.backup.webdav.allow_self_signed_tls'
     })
-  await window.api.backup.restoreFromWebdav({
+  await ipcApi.request('backup.webdav.restore', {
     webdavHost,
     webdavUser,
     webdavPass,
@@ -212,7 +214,7 @@ export async function backupToS3({ customFileName = '' }: ManualBackupOptions = 
 
   try {
     // Use the direct backup method with the configured full or slim resource set.
-    const { result: success, cleanupFailed } = await window.api.backup.backupToS3({
+    const { result: success, cleanupFailed } = await ipcApi.request('backup.s3.backup', {
       ...s3Config,
       fileName: finalFileName
     })
@@ -257,14 +259,14 @@ export async function restoreFromS3(fileName?: string) {
   })
 
   if (!fileName) {
-    const files = await window.api.backup.listS3Files(s3Config)
+    const files = await ipcApi.request('backup.s3.list', s3Config)
     if (files.length > 0) {
       fileName = files[0].fileName
     }
   }
 
   if (fileName) {
-    await window.api.backup.restoreFromS3({
+    await ipcApi.request('backup.s3.restore', {
       ...s3Config,
       fileName
     })
@@ -284,7 +286,7 @@ export async function backupToLocal({ customFileName = '' }: ManualBackupOptions
       localBackupMaxBackups: 'data.backup.local.max_backups',
       localBackupSkipBackupFile: 'data.backup.local.skip_backup_file'
     })
-  const localBackupDir = await window.api.resolvePath(localBackupDirSetting)
+  const localBackupDir = await ipcApi.request('app.resolve_path', { path: localBackupDirSetting })
   const finalFileName = customFileName
     ? customFileName.endsWith('.zip')
       ? customFileName
@@ -293,10 +295,13 @@ export async function backupToLocal({ customFileName = '' }: ManualBackupOptions
 
   try {
     // Use direct backup method (copy IndexedDB/LocalStorage directories)
-    const { result, cleanupFailed } = await window.api.backup.backupToLocalDir(finalFileName, {
-      localBackupDir,
-      maxBackups: localBackupMaxBackups,
-      skipBackupFile: localBackupSkipBackupFile
+    const { result, cleanupFailed } = await ipcApi.request('backup.local.backup', {
+      fileName: finalFileName,
+      config: {
+        localBackupDir,
+        maxBackups: localBackupMaxBackups,
+        skipBackupFile: localBackupSkipBackupFile
+      }
     })
 
     if (result) {
@@ -334,8 +339,8 @@ export async function backupToLocal({ customFileName = '' }: ManualBackupOptions
 
 export async function restoreFromLocal(fileName: string) {
   const localBackupDirSetting = await preferenceService.get('data.backup.local.dir')
-  const localBackupDir = await window.api.resolvePath(localBackupDirSetting)
-  await window.api.backup.restoreFromLocalBackup(fileName, localBackupDir)
+  const localBackupDir = await ipcApi.request('app.resolve_path', { path: localBackupDirSetting })
+  await ipcApi.request('backup.local.restore', { fileName, localBackupDir })
   logger.info('[LocalBackup] Backup restore staged, app will restart')
 
   return true

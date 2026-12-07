@@ -13,6 +13,8 @@ import {
   dispatchHandle,
   getMetadataByPath,
   isInsideManagedStorage,
+  listDirectory as searchListDirectory,
+  listDirectoryEntries as searchListDirectoryEntries,
   readByPath,
   readChunkByPath,
   safeOpen,
@@ -20,6 +22,8 @@ import {
   writeIfUnchangedByPath
 } from '@main/services/file'
 import { DirectoryTreeStoppedError, StaleVersionError, type TreeOwner } from '@main/services/file'
+import { fileStorage as fileManager } from '@main/services/FileStorage'
+import FileService from '@main/services/FileSystemService'
 import { validateNotesDirectory } from '@main/services/notesDirectory'
 import { copyNew, PathStaleVersionError, probeReadable } from '@main/utils/file'
 import { DataApiError, ErrorCode } from '@shared/data/api/errors'
@@ -274,7 +278,43 @@ const handlers: IpcHandlersFor<typeof fileRequestSchemas> = {
   'file.tree.rename': async ({ treeId, oldPath, newName }, { senderId }) => {
     const owner = senderWebContents(senderId)
     return owner ? application.get('DirectoryTreeManager').rename(treeId, oldPath, newName, owner.id) : false
-  }
+  },
+  'file.create_internal_entry': async (input) => application.get('FileManager').createInternalEntry(input),
+  'file.ensure_external_entry': async (input) => application.get('FileManager').ensureExternalEntry(input),
+  'file.get_physical_path': async ({ id }) => application.get('FileManager').getPhysicalPath(id),
+  'file.run_sweep': async () => application.get('FileManager').runSweep(),
+  'file.select': async ({ options }) => fileManager.selectFile(null as never, options),
+  'file.open_dialog': async ({ options }) => fileManager.open(null as never, options ?? {}),
+  'file.save': async ({ path, content, options }, { senderId }) => {
+    const window = senderId ? (application.get('WindowManager').getWindow(senderId) ?? undefined) : undefined
+    return fileManager.save(window, path, content as string, options)
+  },
+  'file.select_folder_dialog': async ({ options }) => fileManager.selectFolder(null as never, options ?? {}),
+  'file.read_external': async ({ filePath, detectEncoding }) =>
+    fileManager.readExternalFile(null as never, filePath, detectEncoding),
+  'file.delete_external_file': async ({ filePath }) => fileManager.deleteExternalFile(null as never, filePath),
+  'file.delete_external_dir': async ({ dirPath }) => fileManager.deleteExternalDir(null as never, dirPath),
+  'file.move': async ({ path, newPath }) => fileManager.moveFile(null as never, path, newPath),
+  'file.move_dir': async ({ dirPath, newDirPath }) => fileManager.moveDir(null as never, dirPath, newDirPath),
+  'file.rename_external': async ({ path, newName }) => fileManager.renameFile(null as never, path, newName),
+  'file.rename_dir': async ({ dirPath, newName }) => fileManager.renameDir(null as never, dirPath, newName),
+  'file.get': async ({ filePath }) => fileManager.getFile(null as never, filePath),
+  'file.create_temp_file': async ({ fileName }) => fileManager.createTempFile(null as never, fileName),
+  'file.mkdir': async ({ dirPath }) => fileManager.mkdir(null as never, dirPath),
+  'file.write': async ({ filePath, data }) => fileManager.writeFile(null as never, filePath, data),
+  'file.save_image': async ({ name, data }, { senderId }) => {
+    const window = senderId ? (application.get('WindowManager').getWindow(senderId) ?? undefined) : undefined
+    return fileManager.saveImage(window, name, data)
+  },
+  'file.binary_image': async ({ fileId }) => fileManager.binaryImage(null as never, fileId),
+  'file.list_directory': async ({ dirPath, options }) => searchListDirectory(dirPath, options),
+  'file.list_directory_entries': async ({ dirPath, options }) => searchListDirectoryEntries(dirPath, options),
+  'file.check_file_name': async ({ dirPath, fileName, isFile }) =>
+    fileManager.fileNameGuard(null as never, dirPath, fileName, isFile),
+  'file.batch_upload_markdown': async ({ filePaths, targetPath }) =>
+    fileManager.batchUploadMarkdownFiles(null as never, filePaths, targetPath),
+  'file.fs.read': async ({ pathOrUrl, encoding }) => FileService.readFile(null as never, pathOrUrl, encoding),
+  'file.fs.read_text': async ({ pathOrUrl }) => FileService.readTextFileWithAutoEncoding(null as never, pathOrUrl)
 }
 
 function usesExternalPath(route: string, input: unknown): boolean {

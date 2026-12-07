@@ -1,7 +1,5 @@
-import { ipcMain, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
-
 import { loggerService } from '@logger'
-import { DIAGNOSTICS_ENABLED, SLOW_THRESHOLD_MS } from '@main/core/diagnostics'
+import { DIAGNOSTICS_ENABLED } from '@main/core/diagnostics'
 
 import { getServiceName } from './decorators'
 import { type Disposable, toDisposable } from './event'
@@ -111,49 +109,6 @@ export abstract class BaseService {
    */
   public get isActivated(): boolean {
     return this._activated
-  }
-
-  /**
-   * Register an IPC handler (ipcMain.handle).
-   * Automatically tracked and removed on service stop/destroy.
-   * Returns a Disposable to manually unregister before service stop if needed.
-   *
-   * ⚠ No sender validation here: this sugar is deprecated (see
-   * ipc-migration-guide.md) and channels migrating to IpcApi get its
-   * `validateSender` gate instead. A channel that stays on this sugar and
-   * needs source trust must call `validateSender` explicitly in its handler,
-   * as PreferenceService/CacheService do.
-   */
-  protected ipcHandle(
-    channel: string,
-    listener: (event: IpcMainInvokeEvent, ...args: any[]) => Promise<any> | any
-  ): Disposable {
-    // Opt-in (CS_DIAGNOSTICS): time each invocation, log handlers slower than 50ms.
-    const handler = DIAGNOSTICS_ENABLED
-      ? async (event: IpcMainInvokeEvent, ...args: any[]) => {
-          const t0 = performance.now()
-          try {
-            return await listener(event, ...args)
-          } finally {
-            const dt = performance.now() - t0
-            if (dt > SLOW_THRESHOLD_MS.ipcHandler) logger.info(`[Diagnostics/ipc] ${dt.toFixed(1)}ms ${channel}`)
-          }
-        }
-      : listener
-    ipcMain.handle(channel, handler)
-    return this.registerDisposable(() => ipcMain.removeHandler(channel))
-  }
-
-  /**
-   * Register an IPC event listener (ipcMain.on).
-   * Automatically tracked and removed on service stop/destroy.
-   * Returns a Disposable to manually unregister before service stop if needed.
-   *
-   * ⚠ No sender validation here — same stance as `ipcHandle` above.
-   */
-  protected ipcOn(channel: string, listener: (event: IpcMainEvent, ...args: any[]) => void): Disposable {
-    ipcMain.on(channel, listener)
-    return this.registerDisposable(() => ipcMain.removeListener(channel, listener))
   }
 
   /**

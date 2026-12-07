@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -143,5 +143,112 @@ describe('CanvasPage', () => {
     })
 
     expect(mocks.fileSession.refresh).toHaveBeenCalled()
+  })
+
+  function seedTwoCanvases() {
+    const workspace = {
+      id: 'workspace-1',
+      name: 'Workspace',
+      path: '/workspace',
+      type: 'user' as const,
+      orderKey: 'a0',
+      createdAt: '2026-12-06T00:00:00.000Z',
+      updatedAt: '2026-12-06T00:00:00.000Z'
+    }
+    mocks.workspaceRows.push(workspace)
+    mocks.canvasRows.push(
+      {
+        id: 'canvas-1',
+        workspaceId: workspace.id,
+        relativePath: 'roadmap.canvas.json',
+        title: 'Roadmap',
+        revision: 0,
+        contentHash: 'hash',
+        itemCount: 3,
+        createdAt: workspace.createdAt,
+        updatedAt: workspace.updatedAt
+      },
+      {
+        id: 'canvas-2',
+        workspaceId: workspace.id,
+        relativePath: 'retro.canvas.json',
+        title: 'Retrospective',
+        revision: 0,
+        contentHash: 'hash',
+        itemCount: 7,
+        createdAt: workspace.createdAt,
+        updatedAt: workspace.updatedAt
+      }
+    )
+    mocks.fileSession.status = 'idle'
+    return workspace
+  }
+
+  it('filters the canvas list by name', async () => {
+    const user = userEvent.setup()
+    seedTwoCanvases()
+    render(<CanvasPage />)
+
+    expect(await screen.findByText('Roadmap')).toBeInTheDocument()
+    expect(screen.getByText('Retrospective')).toBeInTheDocument()
+
+    await user.type(screen.getByRole('searchbox', { name: 'agent.preview_pane.canvas.search' }), 'retro')
+
+    expect(screen.queryByText('Roadmap')).not.toBeInTheDocument()
+    expect(screen.getByText('Retrospective')).toBeInTheDocument()
+  })
+
+  it('renames a canvas and follows the new file path', async () => {
+    const user = userEvent.setup()
+    seedTwoCanvases()
+    mocks.request.mockResolvedValueOnce({
+      id: '12345678-1234-1234-1234-123456789abc',
+      workspacePath: '/workspace',
+      relativePath: 'Launch plan.canvas.json',
+      absolutePath: '/workspace/Launch plan.canvas.json',
+      revision: 0,
+      document: { kind: 'cherry-canvas', schemaVersion: 1, revision: 0, width: 1200, height: 800, items: [] },
+      mirrorPending: false
+    })
+    render(<CanvasPage />)
+
+    await user.click(await screen.findByText('Roadmap'))
+    await user.click(screen.getAllByRole('button', { name: /item_actions/u })[0])
+    await user.click(screen.getAllByRole('button', { name: 'common.rename' })[0])
+
+    const field = screen.getByRole('textbox', { name: 'agent.preview_pane.canvas.title' })
+    await user.clear(field)
+    await user.type(field, 'Launch plan')
+    await user.click(screen.getByRole('button', { name: 'common.save' }))
+
+    await waitFor(() =>
+      expect(mocks.request).toHaveBeenCalledWith('canvas.rename', {
+        workspacePath: '/workspace',
+        relativePath: 'roadmap.canvas.json',
+        title: 'Launch plan'
+      })
+    )
+    expect(mocks.canvasRefetch).toHaveBeenCalled()
+  })
+
+  it('deletes a canvas only after the confirmation dialog', async () => {
+    const user = userEvent.setup()
+    seedTwoCanvases()
+    render(<CanvasPage />)
+
+    await user.click(await screen.findByText('Retrospective'))
+    await user.click(screen.getAllByRole('button', { name: /item_actions/u })[1])
+    await user.click(screen.getAllByRole('button', { name: 'common.delete' })[1])
+
+    // Nothing is deleted until the dialog is confirmed.
+    expect(mocks.request).not.toHaveBeenCalledWith('canvas.delete', expect.anything())
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'common.delete' }))
+
+    await waitFor(() =>
+      expect(mocks.request).toHaveBeenCalledWith('canvas.delete', {
+        workspacePath: '/workspace',
+        relativePath: 'retro.canvas.json'
+      })
+    )
   })
 })

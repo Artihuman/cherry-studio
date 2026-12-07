@@ -1,5 +1,5 @@
-import type { BrowserWindow as BrowserWindowType, IpcMainInvokeEvent } from 'electron'
-import { BrowserWindow, Menu } from 'electron'
+import type { BrowserWindow as BrowserWindowType } from 'electron'
+import { Menu } from 'electron'
 
 import { loggerService } from '@logger'
 import { type NativeMenuItem, toElectronMenuTemplate } from '@main/services/menu/adapters/nativeMenuAdapter'
@@ -144,7 +144,7 @@ const toNativeMenuItems = (
   })
 
 export function showNativePopupMenu(
-  event: IpcMainInvokeEvent,
+  window: BrowserWindowType | undefined,
   model: unknown,
   anchor: unknown,
   executeCommand: ExecuteCommand
@@ -165,7 +165,6 @@ export function showNativePopupMenu(
     }
 
     const runCommand = (command: CommandId): void => {
-      const window = BrowserWindow.fromWebContents(event.sender) ?? undefined
       if (executeCommand(command, window)) {
         settle(undefined)
         return
@@ -183,7 +182,6 @@ export function showNativePopupMenu(
         return
       }
 
-      const window = BrowserWindow.fromWebContents(event.sender) ?? undefined
       const menu = Menu.buildFromTemplate(template)
       menu.popup({
         window,

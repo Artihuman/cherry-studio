@@ -1,0 +1,553 @@
+import * as z from 'zod'
+
+import { defineRoute } from '../define'
+
+export const androidKeyCodeSchema = z.enum([
+  'HOME',
+  'BACK',
+  'ENTER',
+  'DEL',
+  'APP_SWITCH',
+  'VOLUME_UP',
+  'VOLUME_DOWN',
+  'POWER',
+  'MENU'
+])
+export type AndroidKeyCode = z.infer<typeof androidKeyCodeSchema>
+
+export const androidScreenSizeSchema = z.object({
+  width: z.number().int().positive(),
+  height: z.number().int().positive()
+})
+export type AndroidScreenSize = z.infer<typeof androidScreenSizeSchema>
+
+export const androidDeviceInfoSchema = z.object({
+  id: z.string().min(1),
+  state: z.enum(['device', 'offline', 'unauthorized', 'unknown']),
+  model: z.string().optional(),
+  product: z.string().optional(),
+  transportId: z.string().optional(),
+  isEmulator: z.boolean(),
+  isRemote: z.boolean(),
+  screenSize: androidScreenSizeSchema.optional()
+})
+export type AndroidDeviceInfo = z.infer<typeof androidDeviceInfoSchema>
+
+export const androidAvdInfoSchema = z.object({
+  name: z.string().min(1),
+  runningDeviceId: z.string().optional()
+})
+export type AndroidAvdInfo = z.infer<typeof androidAvdInfoSchema>
+
+export const androidRemoteEndpointSchema = z.object({
+  id: z.string().min(1),
+  label: z.string().min(1),
+  host: z.string().min(1),
+  port: z.number().int().min(1).max(65535)
+})
+export type AndroidRemoteEndpointInput = z.infer<typeof androidRemoteEndpointSchema>
+
+export const androidAvdGpuModeSchema = z.enum(['auto', 'host', 'swiftshader_indirect', 'off'])
+export type AndroidAvdGpuMode = z.infer<typeof androidAvdGpuModeSchema>
+
+export const androidNetworkProfileSchema = z.enum(['full', 'lte', 'hsdpa', 'umts', 'edge', 'gprs', 'gsm'])
+export type AndroidNetworkProfile = z.infer<typeof androidNetworkProfileSchema>
+
+export const androidAvdCameraModeSchema = z.enum(['emulated', 'webcam0', 'none'])
+export type AndroidAvdCameraMode = z.infer<typeof androidAvdCameraModeSchema>
+
+export const androidAvdLaunchOptionsSchema = z.strictObject({
+  headless: z.boolean().optional(),
+  port: z.number().int().min(5554).max(5584).optional(),
+  gpu: androidAvdGpuModeSchema.optional(),
+  cores: z.number().int().min(1).max(16).optional(),
+  memoryMb: z.number().int().min(512).max(16384).optional(),
+  netSpeed: androidNetworkProfileSchema.optional(),
+  netDelay: z.enum(['none', 'lte', 'hsdpa', 'umts', 'edge', 'gprs', 'gsm']).optional(),
+  readOnly: z.boolean().optional(),
+  noSnapshot: z.boolean().optional(),
+  enableAudio: z.boolean().optional(),
+  cameraMode: androidAvdCameraModeSchema.optional()
+})
+export type AndroidAvdLaunchOptions = z.infer<typeof androidAvdLaunchOptionsSchema>
+
+export const androidMediaStatusSchema = z.object({
+  recording: z.boolean(),
+  liveStreaming: z.boolean(),
+  rtmpUrl: z.string().optional()
+})
+export type AndroidMediaStatus = z.infer<typeof androidMediaStatusSchema>
+
+export const androidDeviceFileSchema = z.object({
+  name: z.string(),
+  path: z.string(),
+  isDirectory: z.boolean(),
+  size: z.number().optional()
+})
+export type AndroidDeviceFile = z.infer<typeof androidDeviceFileSchema>
+
+export const androidSensorTypeSchema = z.enum(['acceleration', 'gyroscope', 'magnetic-field', 'orientation', 'light'])
+export type AndroidSensorType = z.infer<typeof androidSensorTypeSchema>
+
+export const androidEnvironmentStatusSchema = z.object({
+  adbPath: z.string().nullable(),
+  adbSource: z.enum(['setting', 'env', 'managed', 'missing']),
+  emulatorPath: z.string().nullable(),
+  adbVersion: z.string().nullable(),
+  managedPlatformToolsInstalled: z.boolean(),
+  managedPlatformToolsDir: z.string(),
+  sdkRoot: z.string().nullable(),
+  sdkManagerPath: z.string().nullable(),
+  avdManagerPath: z.string().nullable(),
+  javaAvailable: z.boolean(),
+  managedSdkDir: z.string(),
+  recommendedSystemImage: z.string()
+})
+export type AndroidEnvironmentStatus = z.infer<typeof androidEnvironmentStatusSchema>
+
+export const androidSdkPackageSchema = z.object({
+  id: z.string().min(1),
+  version: z.string(),
+  description: z.string()
+})
+export type AndroidSdkPackage = z.infer<typeof androidSdkPackageSchema>
+
+export const androidPackageInfoSchema = z.object({
+  packageName: z.string().min(1),
+  isSystem: z.boolean()
+})
+export type AndroidPackageInfo = z.infer<typeof androidPackageInfoSchema>
+
+export const androidFrameSchema = z.object({
+  deviceId: z.string().min(1),
+  mimeType: z.enum(['image/png', 'image/jpeg']),
+  dataBase64: z.string().min(1),
+  width: z.number().int().positive(),
+  height: z.number().int().positive(),
+  capturedAt: z.number().int().nonnegative()
+})
+export type AndroidFrame = z.infer<typeof androidFrameSchema>
+
+export const androidControlStateSchema = z.object({
+  deviceId: z.string().min(1),
+  ownerId: z.string().min(1),
+  label: z.string(),
+  status: z.enum(['active', 'stopped'])
+})
+export type AndroidControlState = z.infer<typeof androidControlStateSchema>
+
+export const androidSetupProgressSchema = z.object({
+  step: z.enum(['checking', 'jdk', 'cmdline_tools', 'sdk_packages', 'avd', 'done', 'error']),
+  message: z.string(),
+  percent: z.number().min(0).max(100)
+})
+export type AndroidSetupProgress = z.infer<typeof androidSetupProgressSchema>
+
+export type AndroidEventSchemas = {
+  'android.frame': AndroidFrame
+  'android.devices_changed': {
+    devices: AndroidDeviceInfo[]
+    avds: AndroidAvdInfo[]
+  }
+  'android.controls_changed': AndroidControlState[]
+  'android.setup_progress': AndroidSetupProgress
+}
+
+const deviceIdInput = z.string().min(1).max(256)
+const packageNameInput = z.string().regex(/^[a-zA-Z0-9_]+(\.[a-zA-Z0-9_]+)+$/)
+
+export const androidRequestSchemas = {
+  'android.get_environment': defineRoute({
+    input: z.void(),
+    output: androidEnvironmentStatusSchema
+  }),
+  'android.install_platform_tools': defineRoute({
+    input: z.void(),
+    output: z.object({
+      adbPath: z.string(),
+      adbVersion: z.string().nullable()
+    })
+  }),
+  'android.install_cmdline_tools': defineRoute({
+    input: z.void(),
+    output: z.object({
+      sdkRoot: z.string(),
+      sdkManagerPath: z.string(),
+      avdManagerPath: z.string()
+    })
+  }),
+  'android.setup_environment': defineRoute({
+    input: z.void(),
+    output: z.object({
+      status: androidEnvironmentStatusSchema,
+      defaultAvdName: z.string().nullable()
+    })
+  }),
+  'android.list_sdk_packages': defineRoute({
+    input: z.void(),
+    output: z.array(androidSdkPackageSchema)
+  }),
+  'android.install_sdk_packages': defineRoute({
+    input: z.strictObject({
+      packages: z
+        .array(z.string().regex(/^[a-zA-Z0-9;._-]+$/))
+        .min(1)
+        .max(20)
+    }),
+    output: z.object({
+      installed: z.array(z.string()),
+      output: z.string()
+    })
+  }),
+  'android.create_avd': defineRoute({
+    input: z.strictObject({
+      name: z
+        .string()
+        .regex(/^[a-zA-Z0-9._-]+$/)
+        .max(128),
+      systemImage: z.string().regex(/^[a-zA-Z0-9;._-]+$/),
+      device: z.string().min(1).max(128).optional()
+    }),
+    output: z.object({
+      name: z.string(),
+      created: z.boolean()
+    })
+  }),
+  'android.delete_avd': defineRoute({
+    input: z.strictObject({
+      name: z
+        .string()
+        .regex(/^[a-zA-Z0-9._-]+$/)
+        .max(128)
+    }),
+    output: z.void()
+  }),
+  'android.list_devices': defineRoute({
+    input: z.void(),
+    output: z.object({
+      devices: z.array(androidDeviceInfoSchema),
+      avds: z.array(androidAvdInfoSchema),
+      remoteEndpoints: z.array(androidRemoteEndpointSchema)
+    })
+  }),
+  'android.start_avd': defineRoute({
+    input: z.strictObject({
+      name: z.string().min(1).max(256),
+      headless: z.boolean().optional(),
+      port: z.number().int().min(5554).max(5584).optional(),
+      gpu: androidAvdGpuModeSchema.optional(),
+      cores: z.number().int().min(1).max(16).optional(),
+      memoryMb: z.number().int().min(512).max(16384).optional(),
+      netSpeed: androidNetworkProfileSchema.optional(),
+      netDelay: z.enum(['none', 'lte', 'hsdpa', 'umts', 'edge', 'gprs', 'gsm']).optional(),
+      readOnly: z.boolean().optional(),
+      noSnapshot: z.boolean().optional(),
+      enableAudio: z.boolean().optional(),
+      cameraMode: androidAvdCameraModeSchema.optional()
+    }),
+    output: z.object({
+      deviceId: z.string().optional(),
+      started: z.boolean()
+    })
+  }),
+  'android.stop_emulator': defineRoute({
+    input: z.strictObject({ deviceId: deviceIdInput }),
+    output: z.void()
+  }),
+  'android.connect_remote': defineRoute({
+    input: z.strictObject({
+      host: z.string().trim().min(1).max(255),
+      port: z.number().int().min(1).max(65535),
+      label: z.string().trim().min(1).max(120).optional(),
+      save: z.boolean().optional()
+    }),
+    output: z.object({
+      deviceId: z.string(),
+      connected: z.boolean(),
+      endpoint: androidRemoteEndpointSchema
+    })
+  }),
+  'android.disconnect_remote': defineRoute({
+    input: z.strictObject({
+      host: z.string().trim().min(1).max(255),
+      port: z.number().int().min(1).max(65535),
+      removeSaved: z.boolean().optional()
+    }),
+    output: z.void()
+  }),
+  'android.pick_apk_file': defineRoute({
+    input: z.void(),
+    output: z.object({ path: z.string().nullable() })
+  }),
+  'android.list_packages': defineRoute({
+    input: z.strictObject({
+      deviceId: deviceIdInput,
+      includeSystem: z.boolean().optional()
+    }),
+    output: z.array(androidPackageInfoSchema)
+  }),
+  'android.install_apk': defineRoute({
+    input: z.strictObject({
+      deviceId: deviceIdInput,
+      apkPath: z.string().min(1)
+    }),
+    output: z.object({
+      installed: z.boolean(),
+      apkPath: z.string(),
+      output: z.string()
+    })
+  }),
+  'android.install_apk_url': defineRoute({
+    input: z.strictObject({
+      deviceId: deviceIdInput,
+      url: z.url()
+    }),
+    output: z.object({
+      installed: z.boolean(),
+      apkPath: z.string(),
+      output: z.string()
+    })
+  }),
+  'android.launch_app': defineRoute({
+    input: z.strictObject({
+      deviceId: deviceIdInput,
+      packageName: packageNameInput
+    }),
+    output: z.void()
+  }),
+  'android.stop_app': defineRoute({
+    input: z.strictObject({
+      deviceId: deviceIdInput,
+      packageName: packageNameInput
+    }),
+    output: z.void()
+  }),
+  'android.clear_app_data': defineRoute({
+    input: z.strictObject({
+      deviceId: deviceIdInput,
+      packageName: packageNameInput
+    }),
+    output: z.void()
+  }),
+  'android.open_app_info': defineRoute({
+    input: z.strictObject({
+      deviceId: deviceIdInput,
+      packageName: packageNameInput
+    }),
+    output: z.void()
+  }),
+  'android.uninstall_app': defineRoute({
+    input: z.strictObject({
+      deviceId: deviceIdInput,
+      packageName: packageNameInput
+    }),
+    output: z.void()
+  }),
+  'android.send_tap': defineRoute({
+    input: z.strictObject({
+      deviceId: deviceIdInput,
+      x: z.number().min(0),
+      y: z.number().min(0)
+    }),
+    output: z.void()
+  }),
+  'android.send_long_press': defineRoute({
+    input: z.strictObject({
+      deviceId: deviceIdInput,
+      x: z.number().min(0),
+      y: z.number().min(0),
+      durationMs: z.number().int().min(300).max(5000).optional()
+    }),
+    output: z.void()
+  }),
+  'android.send_swipe': defineRoute({
+    input: z.strictObject({
+      deviceId: deviceIdInput,
+      fromX: z.number().min(0),
+      fromY: z.number().min(0),
+      toX: z.number().min(0),
+      toY: z.number().min(0),
+      durationMs: z.number().int().min(50).max(5000).optional()
+    }),
+    output: z.void()
+  }),
+  'android.send_text': defineRoute({
+    input: z.strictObject({
+      deviceId: deviceIdInput,
+      text: z.string().min(1).max(4000)
+    }),
+    output: z.void()
+  }),
+  'android.send_key': defineRoute({
+    input: z.strictObject({
+      deviceId: deviceIdInput,
+      key: androidKeyCodeSchema
+    }),
+    output: z.void()
+  }),
+  'android.capture_screenshot': defineRoute({
+    input: z.strictObject({ deviceId: deviceIdInput }),
+    output: androidFrameSchema
+  }),
+  'android.start_stream': defineRoute({
+    input: z.strictObject({
+      deviceId: deviceIdInput,
+      viewerId: z.string().min(1).max(128),
+      intervalMs: z.number().int().min(100).max(5000).optional()
+    }),
+    output: z.void()
+  }),
+  'android.stop_stream': defineRoute({
+    input: z.strictObject({
+      deviceId: deviceIdInput.optional(),
+      viewerId: z.string().min(1).max(128)
+    }),
+    output: z.void()
+  }),
+  'android.get_controls': defineRoute({
+    input: z.void(),
+    output: z.array(androidControlStateSchema)
+  }),
+  'android.stop_agent_control': defineRoute({
+    input: z.strictObject({ deviceId: deviceIdInput }),
+    output: z.void()
+  }),
+  'android.resume_agent_control': defineRoute({
+    input: z.strictObject({ deviceId: deviceIdInput }),
+    output: z.void()
+  }),
+  'android.save_screenshot': defineRoute({
+    input: z.strictObject({ deviceId: deviceIdInput }),
+    output: z.object({ path: z.string() })
+  }),
+  'android.start_recording': defineRoute({
+    input: z.strictObject({ deviceId: deviceIdInput }),
+    output: z.object({ started: z.boolean() })
+  }),
+  'android.stop_recording': defineRoute({
+    input: z.strictObject({ deviceId: deviceIdInput }),
+    output: z.object({ path: z.string().nullable() })
+  }),
+  'android.start_live_stream': defineRoute({
+    input: z.strictObject({
+      deviceId: deviceIdInput,
+      rtmpUrl: z.string().trim().min(1).max(512)
+    }),
+    output: z.object({ started: z.boolean() })
+  }),
+  'android.stop_live_stream': defineRoute({
+    input: z.strictObject({ deviceId: deviceIdInput }),
+    output: z.void()
+  }),
+  'android.get_media_status': defineRoute({
+    input: z.strictObject({ deviceId: deviceIdInput }),
+    output: androidMediaStatusSchema
+  }),
+  'android.set_gps': defineRoute({
+    input: z.strictObject({
+      deviceId: deviceIdInput,
+      latitude: z.number().min(-90).max(90),
+      longitude: z.number().min(-180).max(180),
+      altitude: z.number().min(-1000).max(100000).optional()
+    }),
+    output: z.void()
+  }),
+  'android.set_battery': defineRoute({
+    input: z.strictObject({
+      deviceId: deviceIdInput,
+      level: z.number().int().min(0).max(100),
+      charging: z.boolean()
+    }),
+    output: z.void()
+  }),
+  'android.reset_battery': defineRoute({
+    input: z.strictObject({ deviceId: deviceIdInput }),
+    output: z.void()
+  }),
+  'android.set_network_profile': defineRoute({
+    input: z.strictObject({
+      deviceId: deviceIdInput,
+      speed: androidNetworkProfileSchema,
+      delay: z.enum(['none', 'lte', 'hsdpa', 'umts', 'edge', 'gprs', 'gsm']).optional()
+    }),
+    output: z.void()
+  }),
+  'android.set_http_proxy': defineRoute({
+    input: z.strictObject({
+      deviceId: deviceIdInput,
+      host: z.string().trim().max(255).optional(),
+      port: z.number().int().min(1).max(65535).optional()
+    }),
+    output: z.void()
+  }),
+  'android.set_sensor': defineRoute({
+    input: z.strictObject({
+      deviceId: deviceIdInput,
+      sensor: androidSensorTypeSchema,
+      x: z.number(),
+      y: z.number(),
+      z: z.number()
+    }),
+    output: z.void()
+  }),
+  'android.sync_clipboard': defineRoute({
+    input: z.strictObject({
+      deviceId: deviceIdInput,
+      text: z.string().max(4000)
+    }),
+    output: z.void()
+  }),
+  'android.list_shared_files': defineRoute({
+    input: z.strictObject({
+      deviceId: deviceIdInput,
+      remoteDir: z.string().min(1).max(512).optional()
+    }),
+    output: z.array(androidDeviceFileSchema)
+  }),
+  'android.push_shared_file': defineRoute({
+    input: z.strictObject({
+      deviceId: deviceIdInput,
+      localPath: z.string().min(1).optional()
+    }),
+    output: z.object({ remotePath: z.string().nullable() })
+  }),
+  'android.pull_shared_file': defineRoute({
+    input: z.strictObject({
+      deviceId: deviceIdInput,
+      remotePath: z.string().min(1).max(512)
+    }),
+    output: z.object({ localPath: z.string() })
+  }),
+  'android.run_macro': defineRoute({
+    input: z.strictObject({
+      deviceId: deviceIdInput,
+      repeat: z.number().int().min(1).max(20).optional(),
+      steps: z
+        .array(
+          z.discriminatedUnion('type', [
+            z.strictObject({ type: z.literal('tap'), x: z.number().min(0), y: z.number().min(0) }),
+            z.strictObject({
+              type: z.literal('long_press'),
+              x: z.number().min(0),
+              y: z.number().min(0),
+              durationMs: z.number().int().min(300).max(5000).optional()
+            }),
+            z.strictObject({
+              type: z.literal('swipe'),
+              fromX: z.number().min(0),
+              fromY: z.number().min(0),
+              toX: z.number().min(0),
+              toY: z.number().min(0),
+              durationMs: z.number().int().min(50).max(5000).optional()
+            }),
+            z.strictObject({ type: z.literal('key'), key: androidKeyCodeSchema }),
+            z.strictObject({ type: z.literal('text'), text: z.string().min(1).max(1000) }),
+            z.strictObject({ type: z.literal('wait'), ms: z.number().int().min(50).max(30000) })
+          ])
+        )
+        .min(1)
+        .max(100)
+    }),
+    output: z.object({ executedSteps: z.number().int().nonnegative() })
+  })
+}

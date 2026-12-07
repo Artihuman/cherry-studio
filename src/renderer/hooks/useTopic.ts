@@ -41,7 +41,7 @@ import type { ConversationListSort } from '@shared/data/types/conversationList'
 import type { Topic } from '@shared/data/types/topic'
 import { isTrashTopicPinnedError } from '@shared/ipc/errors/trash'
 
-export { getTopicMessages } from '@renderer/utils/message/getTopicMessages'
+export { getTopicMessages } from '@renderer/utils/message'
 
 const logger = loggerService.withContext('useTopic')
 

@@ -14,6 +14,7 @@ import {
   Input,
   Spinner
 } from '@cherrystudio/ui'
+import { ipcApi } from '@renderer/ipc'
 import { backupToS3 } from '@renderer/services/BackupService'
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
@@ -145,7 +146,7 @@ export function useS3RestoreModal({
     setIsRestoreModalVisible(true)
     setLoadingFiles(true)
     try {
-      const files = await window.api.backup.listS3Files({
+      const files = await ipcApi.request('backup.s3.list', {
         endpoint,
         region,
         bucket,
@@ -183,7 +184,7 @@ export function useS3RestoreModal({
 
     setRestoring(true)
     try {
-      await window.api.backup.restoreFromS3({
+      await ipcApi.request('backup.s3.restore', {
         endpoint,
         region,
         bucket,

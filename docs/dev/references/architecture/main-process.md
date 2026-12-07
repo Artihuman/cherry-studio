@@ -17,7 +17,7 @@ Exactly these, each with a single charter:
 | Dir | Category | Why it earns a top-level home |
 |---|---|---|
 | `core` | **App runtime** | Business-agnostic infrastructure concerned only with running the app. The test: lift `core/` onto a different Electron app, add other business code, and you have a different application. Business-agnostic is **necessary, not sufficient**: `core` holds only the **non-removable** substrate the app cannot run without — removable capabilities route to `services/` even when they must execute early in startup (§4). One kind of thing — the app substrate: lifecycle / DI container, path registry, logger, window manager, scheduler & jobs, preboot, diagnostics, security primitives (IPC source trust). |
-| `ipc` | **Cross-process boundary** | Electron's defining inter-process mechanism — special and important enough to stand alone. **IpcApi** (schema + router + handler) is the typed boundary for migrated domains; the legacy root `ipc.ts` still coexists as the tracked §7 gap. |
+| `ipc` | **Cross-process boundary** | Electron's defining inter-process mechanism — special and important enough to stand alone. **IpcApi** (schema + router + handler) is the typed command and capability boundary for renderer↔main operations. |
 | `data` | **Data layer** | The general business-data store — a first-class data layer, hence independent. Holds DbService / CacheService / PreferenceService / DataApiService / BootConfig, DB schemas, and read-only legacy upgrade detection. Detailed in [Data System Reference](../data/README.md). |
 | `ai` | **Core domain** | Cherry Studio *is* an AI client, so AI earns its own top-level home: everything tied to the AI essence lives here (providers, middleware, MCP, agents, stream manager). Mirrors `@shared/ai`. |
 | `features` | **Domain modules** | Business domains, one directory each. A complex domain bundles its own related services / utils / etc. under `features/<domain>/`. |
@@ -25,14 +25,13 @@ Exactly these, each with a single charter:
 | `utils` | **Stateless helpers** | Cross-domain stateless, domain-agnostic functions with no single owner. "Stateless" is the bar, not "pure": a helper may reach infra through the ambient `@application` / `@logger` (§3); it just owns no state and performs no outward side effects (§2). |
 | `i18n` | **Main-process localization** | Main's own `locales/` catalog and its `t()` / `getI18n()` resolver. A deliberate, governed expansion of the closed set (§4), mirroring `src/renderer/i18n/` so each process owns an independent catalog; the `utils/i18n/` alternative was rejected for that cross-process symmetry. |
 
-Entry files: `main.ts` (process entry — runs preboot, then `application.bootstrap()`; a named file, since `index` is reserved for barrels per [Naming §6.4](./naming-conventions.md)) and `ipc.ts` (legacy IPC registration, being retired into `ipc/`).
+Entry file: `main.ts` (process entry — runs preboot, then `application.bootstrap()`; a named file, since `index` is reserved for barrels per [Naming §6.4](./naming-conventions.md)).
 
 Naming follows [Naming Conventions §4.9](./naming-conventions.md): `core` / `data` / `ai` / `ipc` / `i18n` are singular namespaces; `features` / `services` / `utils` are plural buckets.
 
 ```text
 src/main/
 ├── main.ts      # process entry: preboot → application.bootstrap()
-├── ipc.ts       # legacy IPC registration (being retired into ipc/)
 ├── core/        # business-agnostic app runtime (lifecycle/DI, paths, logger, window, scheduler/job, preboot, security)
 ├── ipc/         # IpcApi — the typed main↔renderer boundary
 ├── data/        # the data layer (DB/Cache/Preference/DataApi/BootConfig, schemas, migration)
@@ -120,11 +119,7 @@ Per-subsystem depth lives in dedicated docs; this page owns only the directory l
 
 ## 7. Current Deviations (target vs current)
 
-This page describes the **target**. Where current code does not yet match it, the gap is tracked below — **this pass changes no code**. Only structural deviations are listed (the closed top-level set §4, bucket barrels §2.1, placement §2); a per-file naming-suffix audit (§5.2) is out of scope here.
-
-| Area | Current | Target |
-|---|---|---|
-| legacy `ipc.ts` | v1 IPC registration at the process root, coexisting with IpcApi | domains migrate into `ipc/` (IpcApi) incrementally until `ipc.ts` is retired (§1) |
+This page describes both the target and the current directory structure. No tracked structural deviation remains for the closed top-level set, bucket barrels, or placement rules described here. A per-file naming-suffix audit (§5.2) remains out of scope.
 
 By-design edges are **not** deviations and are deliberately omitted: `@logger` / `@application` ambient access from any tier (§3).
 

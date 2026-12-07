@@ -10,6 +10,17 @@ const mocks = vi.hoisted(() => ({
   t: (key: string) => key
 }))
 
+vi.mock('@renderer/ipc', () => ({
+  ipcApi: {
+    request: (route: string, input: { topicId: string; traceId: string; cursor?: unknown }) => {
+      if (route === 'trace.get_data') {
+        return mocks.getData(input.topicId, input.traceId, input.cursor)
+      }
+      return Promise.resolve(undefined)
+    }
+  }
+}))
+
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: mocks.t })
 }))
@@ -89,7 +100,6 @@ describe('TracePage', () => {
         }
       ]
     })
-    ;(window as unknown as { api: unknown }).api = { trace: { getData: mocks.getData } }
   })
 
   afterEach(() => {

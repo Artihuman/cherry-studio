@@ -1,4 +1,4 @@
-import { getTextFromParts } from '@renderer/utils/message/partsHelpers'
+import { getTextFromParts } from '@renderer/utils/message'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
 import { readTextAloud } from './manualPlayback'

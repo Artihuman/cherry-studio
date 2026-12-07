@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { toast } from '@renderer/services/toast'
 import { type FileMetadata } from '@renderer/types/file'
 import { anyFileExt } from '@renderer/utils/file'
-import type { ComposerAttachment } from '@renderer/utils/message/composerAttachment'
+import type { ComposerAttachment } from '@renderer/utils/message'
 import { FILE_TYPE } from '@shared/types/file'
 
 import { getSingleDroppedPathFromText, useFileDragDrop } from '../useFileDragDrop'

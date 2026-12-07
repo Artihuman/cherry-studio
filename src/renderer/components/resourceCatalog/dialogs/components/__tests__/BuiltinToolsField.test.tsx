@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { ANDROID_TOOL_GROUP } from '@shared/ai/androidTools'
 import { BROWSER_TOOL_GROUP } from '@shared/ai/browserTools'
 
 import { BuiltinToolsField } from '../BuiltinToolsField'
@@ -39,6 +40,7 @@ describe('BuiltinToolsField', () => {
     MockUsePreferenceUtils.resetMocks()
     MockUsePreferenceUtils.setPreferenceValue('app.browser.agent_control.enabled', true)
     MockUsePreferenceUtils.setPreferenceValue('app.computer_use.agent_control.enabled', false)
+    MockUsePreferenceUtils.setPreferenceValue('app.android.agent_control.enabled', true)
   })
 
   it('writes a Pi tool switched off into disabledTools, and removes it when switched back on', async () => {
@@ -101,5 +103,14 @@ describe('BuiltinToolsField', () => {
     expect(computerUse).not.toBeChecked()
     expect(computerUse).toBeDisabled()
     expect(screen.getAllByText(INACTIVE)).toHaveLength(1)
+  })
+
+  it('opts android emulator control out of an Agent through disabledTools while enabled globally', async () => {
+    const user = userEvent.setup()
+    render(<Harness />)
+
+    await user.click(screen.getByRole('switch', { name: 'settings.androidEmulator.control' }))
+
+    expect(screen.getByTestId('disabled-tools')).toHaveTextContent(ANDROID_TOOL_GROUP)
   })
 })

@@ -47,7 +47,18 @@ const flushSse = async (body) => {
   emitEvent();
 };
 
-const relay = async (parsed, body, controller) => {
+const handleLine = async (line) => {
+  const trimmed = line.trim();
+  if (!trimmed) return;
+  let parsed;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch {
+    return;
+  }
+  if (parsed && parsed.method === 'initialize' && parsed.params && typeof parsed.params.protocolVersion === 'string') {
+    protocolVersion = parsed.params.protocolVersion;
+  }
   const headers = {
     Authorization: 'Bearer ' + token,
     'Content-Type': 'application/json',
@@ -56,7 +67,7 @@ const relay = async (parsed, body, controller) => {
   if (sessionId) headers['MCP-Session-Id'] = sessionId;
   if (protocolVersion && parsed.method !== 'initialize') headers['MCP-Protocol-Version'] = protocolVersion;
   try {
-    const res = await fetch(url, { method: 'POST', headers, body, signal: controller && controller.signal });
+    const res = await fetch(url, { method: 'POST', headers, body: trimmed });
     const nextSessionId = res.headers.get('mcp-session-id');
     if (nextSessionId) sessionId = nextSessionId;
     if (!res.ok) {
@@ -73,53 +84,19 @@ const relay = async (parsed, body, controller) => {
       writeJsonText(await res.text());
     }
   } catch (err) {
-    if (controller && controller.signal.aborted) return;
     if (parsed && parsed.id !== undefined) {
       writeLine({ jsonrpc: '2.0', id: parsed.id, error: { code: -32000, message: err && err.message ? err.message : String(err) } });
     }
-  } finally {
-    if (controller && inFlight.get(parsed.id) === controller) inFlight.delete(parsed.id);
   }
 };
 
-// The bridge serves each POST with a fresh stateless server, so a forwarded
-// notifications/cancelled reaches nothing; closing the request's stream is what aborts it.
-const inFlight = new Map();
-const pending = new Set();
-let initialized = Promise.resolve();
+let queue = Promise.resolve();
 const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
 rl.on('line', (line) => {
-  const trimmed = line.trim();
-  if (!trimmed) return;
-  let parsed;
-  try {
-    parsed = JSON.parse(trimmed);
-  } catch {
-    return;
-  }
-  if (!parsed || typeof parsed !== 'object') return;
-  if (parsed.method === 'notifications/cancelled') {
-    const controller = parsed.params && inFlight.get(parsed.params.requestId);
-    if (controller) controller.abort();
-    return;
-  }
-  let controller;
-  if (parsed.id !== undefined && typeof parsed.method === 'string') {
-    controller = new AbortController();
-    inFlight.set(parsed.id, controller);
-  }
-  let task;
-  if (parsed.method === 'initialize') {
-    if (parsed.params && typeof parsed.params.protocolVersion === 'string') protocolVersion = parsed.params.protocolVersion;
-    task = initialized = relay(parsed, trimmed, controller);
-  } else {
-    task = initialized.then(() => relay(parsed, trimmed, controller));
-  }
-  pending.add(task);
-  task.finally(() => pending.delete(task));
+  queue = queue.then(() => handleLine(line));
 });
 rl.on('close', () => {
-  Promise.allSettled(pending).then(() => process.exit(0));
+  queue.finally(() => process.exit(0));
 });
 `.trim()
 

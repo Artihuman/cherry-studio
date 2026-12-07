@@ -6,7 +6,7 @@ import { useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { dataApiService } from '@data/DataApiService'
-import { TabsProvider } from '@renderer/components/layout/TabsProvider'
+import { TabsProvider } from '@renderer/components/shell/TabsProvider'
 import type * as DataApiModule from '@renderer/data/hooks/useDataApi'
 import { useConversationTabTitleChangeSync, useTabsContext } from '@renderer/hooks/tab'
 import type { Tab } from '@shared/data/cache/cacheValueTypes'

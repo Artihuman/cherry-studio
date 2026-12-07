@@ -1,0 +1,37 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>preload bridge smoke</title>
+  </head>
+  <body>
+    <h1>preload bridge smoke</h1>
+    <script>
+      ;(async () => {
+        const out = { steps: [], errors: [] }
+        try {
+          // 1. Named log bridge (invoke → ipcMain.handle).
+          await window.api.app.logToMain({ window: 'smoke' }, 'info', 'smoke-log', [1, 2])
+          out.steps.push('logToMain:resolved')
+
+          // 2. Per-frame tab drag bridge (send → ipcMain.on).
+          window.api.tab.moveWindow({ tabId: 'smoke-tab', x: 11, y: 22 })
+          out.steps.push('moveWindow:sent')
+
+          // 3. Python reverse RPC: subscribe, then answer main's request.
+          window.api.python.onExecutionRequest((request) => {
+            window.api.python.respond({ id: request.id, result: `answered:${request.script}` })
+          })
+          out.steps.push('python:subscribed')
+
+          // 4. IpcApi forwarder still works through the narrowed bridge.
+          out.ping = await window.api.ipcApi.request('smoke.ping')
+          out.steps.push('ipcApi:resolved')
+        } catch (error) {
+          out.errors.push(String((error && error.stack) || error))
+        }
+        window.__smoke = out
+      })()
+    </script>
+  </body>
+</html>

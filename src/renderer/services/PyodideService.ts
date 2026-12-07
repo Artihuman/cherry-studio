@@ -1,6 +1,6 @@
 import { loggerService } from '@logger'
 import { uuid } from '@renderer/utils/uuid'
-import { IpcChannel } from '@shared/IpcChannel'
+import type { PythonExecutionResponse } from '@shared/types/pythonExecution'
 
 const logger = loggerService.withContext('PyodideService')
 
@@ -266,34 +266,21 @@ class PyodideService {
 export const pyodideService = new PyodideService()
 
 // Set up IPC handler for main process requests
-if (typeof window !== 'undefined' && window.electron?.ipcRenderer) {
-  interface PythonExecutionRequest {
-    id: string
-    script: string
-    context: Record<string, any>
-    timeout: number
-  }
-
-  interface PythonExecutionResponse {
-    id: string
-    result?: string
-    error?: string
-  }
-
-  window.electron.ipcRenderer.on(IpcChannel.Python_ExecutionRequest, async (_, request: PythonExecutionRequest) => {
+if (typeof window !== 'undefined' && window.api?.python) {
+  window.api.python.onExecutionRequest(async (request) => {
     try {
       const { text } = await pyodideService.runScript(request.script, request.context, request.timeout)
       const response: PythonExecutionResponse = {
         id: request.id,
         result: text
       }
-      window.electron.ipcRenderer.send(IpcChannel.Python_ExecutionResponse, response)
+      window.api.python.respond(response)
     } catch (error: unknown) {
       const response: PythonExecutionResponse = {
         id: request.id,
         error: error instanceof Error ? error.message : String(error)
       }
-      window.electron.ipcRenderer.send(IpcChannel.Python_ExecutionResponse, response)
+      window.api.python.respond(response)
     }
   })
 }

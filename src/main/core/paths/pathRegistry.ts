@@ -19,6 +19,7 @@ import { app } from 'electron'
 import { loggerService } from '@logger'
 import { isMac, isWin } from '@main/core/platform'
 
+import { resolveAndroidDataRoot } from './androidDataRoot'
 import { CHERRY_HOME, LOGS_DIR } from './constants'
 
 const logger = loggerService.withContext('PathRegistry')
@@ -56,6 +57,17 @@ export function buildPathRegistry() {
   const appSession = app.getPath('sessionData')
   const sysTemp = app.getPath('temp')
   const appTemp = path.join(sysTemp, 'CherryStudio')
+  const androidRoot = resolveAndroidDataRoot()
+  const androidSdkRoot = androidRoot
+    ? path.join(androidRoot, 'sdk')
+    : app.isPackaged
+      ? path.join(appUserDataToolchain, 'android-sdk')
+      : path.join(app.getAppPath(), '.android-env', 'sdk')
+  // The emulator and avdmanager keep AVDs and their user home beside the SDK.
+  // This mirrors `resolveManagedAvdHome()` / `buildSdkEnv()` in
+  // features/android/sdk/sdkManager.ts, which cannot be imported here: this
+  // registry must stay free of business dependencies.
+  const androidToolchainRoot = path.dirname(androidSdkRoot)
   // electron-builder `extraResources` output — distinct from appRootResources
   const appExtraResources = process.resourcesPath
   // `resources/` inside asar (bundled assets) — distinct from appExtraResources
@@ -345,6 +357,31 @@ export function buildPathRegistry() {
     'feature.backup.temp': path.join(appTemp, 'backup'),
     'feature.cli.temp': path.join(appTemp, 'cli'),
     'feature.sandbox.temp': path.join(appTemp, 'sandbox'),
+    // A user-selected root relocates every Android artifact (SDK, JDK, toolchain,
+    // captures and AVDs) off the system drive. It is read in preboot, so changing
+    // the setting requires a restart; without it behaviour is unchanged.
+    'feature.android.temp': androidRoot
+      ? path.join(androidRoot, 'temp')
+      : app.isPackaged
+        ? path.join(appTemp, 'android')
+        : path.join(app.getAppPath(), '.android-env', 'temp'),
+    'feature.android.platform_tools': androidRoot
+      ? path.join(androidRoot, 'platform-tools')
+      : app.isPackaged
+        ? path.join(appUserDataToolchain, 'android-platform-tools')
+        : path.join(app.getAppPath(), '.android-env', 'platform-tools'),
+    'feature.android.sdk': androidSdkRoot,
+    'feature.android.jdk': androidRoot
+      ? path.join(androidRoot, 'jdk')
+      : app.isPackaged
+        ? path.join(appUserDataToolchain, 'android-jdk')
+        : path.join(app.getAppPath(), '.android-env', 'jdk'),
+    // AVDs are multi-gigabyte. They follow the SDK's parent — which is the
+    // user-selected root when one is set, the portable/Electron userData in a
+    // packaged build, and the repo in dev — so they never land on the system
+    // drive just because `~/.android` is the emulator's own default.
+    'feature.android.avd': process.env.ANDROID_AVD_HOME?.trim() || path.join(androidToolchainRoot, 'avd'),
+    'feature.android.home': path.join(androidToolchainRoot, 'home'),
     'feature.sandbox.native.builtin': path.join(
       app.getAppPath().replace(/\.asar$/, '.asar.unpacked'),
       'node_modules',
@@ -566,6 +603,9 @@ const NO_ENSURE = [
   'feature.binary.data.aube_metadata_cache',
   'feature.binary.data.uv_cache',
   'feature.binary.powershell',
+  'feature.android.platform_tools',
+  'feature.android.sdk',
+  'feature.android.jdk',
   // AgentSessionService stores this path through DataApi. The runtime creates
   // the concrete session directory later, keeping database writes filesystem-free.
   'feature.agents.system_workspaces',

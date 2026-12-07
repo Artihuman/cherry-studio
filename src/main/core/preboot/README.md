@@ -104,9 +104,9 @@ preboot/
 │                        second instances. Runs after userData resolution so
 │                        dev instances with different profile roots or
 │                        userData suffixes use isolated locks.
-├── userDataLocation.ts  resolves userData (dev profile root, suffix, or
-│                        BootConfig) and exports the shared isUsableDataDir(p) validator
-│                        used by legacy profile detection
+├── userDataLocation.ts  resolves userData (data root, dev profile root, suffix,
+│                        or BootConfig) and exports the shared isUsableDataDir(p)
+│                        validator used by legacy profile detection
 ├── chromiumFlags.ts     Chromium startup flags that must run before
 │                        app.whenReady()
 ├── crashTelemetry.ts    crashReporter + process-level error hooks +
@@ -133,6 +133,28 @@ preboot/
 
 The directory is intentionally flat. New domains add a sibling file rather
 than a subdirectory.
+
+### Data root (packaged installs)
+
+Packaged launches may run off a **data root** instead of the system drive:
+`PORTABLE_EXECUTABLE_DIR` (electron-builder launcher) or a `.portable` marker
+file next to the executable. `core/paths/dataRoot.ts` resolves it and every
+Cherry-owned directory derives from it — `cherry-home/`, `data/` (userData),
+`logs/`, `temp/`, `crash/`.
+
+Two consequences that matter here:
+
+- `userDataLocation.ts` sets `userData = <root>/data` **before** the
+  single-instance lock and `initPathRegistry()`, so the whole preboot sequence
+  sees the adopted root. A `BootConfig` `app.user_data_path` entry still wins
+  (an explicit user choice), and a rejected root logs a warning instead of
+  aborting: landing on `C:` is recoverable, refusing to launch is not.
+- The marker is **ignored** when the machine already has `~/.cherrystudio` and
+  `<root>/cherry-home` was never initialised. Adopting it would silently swap
+  the profile for an empty one — the user would read that as data loss. Moving
+  the profile first is the opt-in.
+- Electron's own `temp` / `crashDumps` / `logs` are redirected from
+  `constants.ts` (the earliest capture point), not from a preboot module.
 
 ### Development profile isolation
 

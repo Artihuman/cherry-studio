@@ -1,6 +1,5 @@
 import { fireEvent, render, screen } from '@testing-library/react'
-import type * as React from 'react'
-import type { ButtonHTMLAttributes, ReactNode } from 'react'
+import type { ButtonHTMLAttributes, ReactElement, ReactNode } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 
 import { CodexConfigFields } from '../CodexConfigFields'
@@ -8,13 +7,20 @@ import { KimiConfigFields } from '../KimiConfigFields'
 import { OpenCodeConfigFields } from '../OpenCodeConfigFields'
 import { QwenConfigFields } from '../QwenConfigFields'
 
+type ReactTestRuntime = {
+  Children: {
+    map: <T>(children: ReactNode, fn: (child: ReactNode, index: number) => T) => T[] | null
+  }
+  cloneElement: (element: ReactElement<any>, props: Record<string, unknown>) => ReactElement
+  isValidElement: (value: unknown) => value is ReactElement
+}
+
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key })
 }))
 
 vi.mock('@cherrystudio/ui', async () => {
-  const { createContext, use } = await vi.importActual<typeof React>('react')
-  const SelectChangeContext = createContext<(value: string) => void>(() => {})
+  const React = await vi.importActual<ReactTestRuntime>('react')
   return {
     Button: ({
       children,
@@ -44,22 +50,33 @@ vi.mock('@cherrystudio/ui', async () => {
       onValueChange: (value: string) => void
     }) => {
       return (
-        <SelectChangeContext value={onValueChange}>
-          <div data-testid="select" data-value={value}>
-            {children}
-          </div>
-        </SelectChangeContext>
+        <div data-testid="select" data-value={value}>
+          {React.Children.map(children, (child) =>
+            React.isValidElement(child) ? React.cloneElement(child as ReactElement<any>, { onValueChange }) : child
+          )}
+        </div>
       )
     },
-    SelectContent: ({ children }: { children: ReactNode }) => <div>{children}</div>,
-    SelectItem: ({ children, value }: { children: ReactNode; value: string }) => {
-      const onValueChange = use(SelectChangeContext)
-      return (
-        <button type="button" onClick={() => onValueChange(value)}>
-          {children}
-        </button>
-      )
-    },
+    SelectContent: ({ children, onValueChange }: { children: ReactNode; onValueChange?: (value: string) => void }) => (
+      <div>
+        {React.Children.map(children, (child) =>
+          React.isValidElement(child) ? React.cloneElement(child as ReactElement<any>, { onValueChange }) : child
+        )}
+      </div>
+    ),
+    SelectItem: ({
+      children,
+      value,
+      onValueChange
+    }: {
+      children: ReactNode
+      value: string
+      onValueChange?: (value: string) => void
+    }) => (
+      <button type="button" onClick={() => onValueChange?.(value)}>
+        {children}
+      </button>
+    ),
     SelectTrigger: ({ children }: { children: ReactNode }) => <button type="button">{children}</button>,
     SelectValue: ({ placeholder }: { placeholder?: string }) => <span>{placeholder}</span>
   }

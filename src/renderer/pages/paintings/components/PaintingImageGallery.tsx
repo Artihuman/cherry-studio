@@ -6,8 +6,9 @@ import { Button, Input, Popover, PopoverContent, PopoverTrigger } from '@cherrys
 import { useComposerToolDispatch, useComposerToolState } from '@renderer/components/composer/ComposerToolRuntime'
 import HorizontalScrollContainer from '@renderer/components/HorizontalScrollContainer'
 import ImageViewer from '@renderer/components/ImageViewer'
+import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
-import { toComposerAttachments } from '@renderer/utils/message/composerAttachment'
+import { toComposerAttachments } from '@renderer/utils/message'
 import { type AbsoluteFilePath, FILE_TYPE } from '@shared/types/file'
 import { toSafeFileUrl } from '@shared/utils/file'
 
@@ -57,9 +58,11 @@ export const PaintingImageAddButton: FC = () => {
     if (selecting) return
     setSelecting(true)
     try {
-      const picked = await window.api.file.select({
-        properties: ['openFile', 'multiSelections'],
-        filters: [{ name: 'Images', extensions: extensions.map((ext) => ext.replace(/^\./, '')) }]
+      const picked = await ipcApi.request('file.select', {
+        options: {
+          properties: ['openFile', 'multiSelections'],
+          filters: [{ name: 'Images', extensions: extensions.map((ext) => ext.replace(/^\./, '')) }]
+        }
       })
       if (picked?.length) {
         setFiles((current) => [...current, ...toComposerAttachments(picked)])

@@ -504,7 +504,9 @@ const TranslatePage: FC = () => {
     try {
       const cached = pdfTextCacheRef.current
       const extractedText =
-        cached?.filePath === pdfFile.path ? cached.text : await window.api.file.readExternal(pdfFile.path, true)
+        cached?.filePath === pdfFile.path
+          ? cached.text
+          : await ipcApi.request('file.read_external', { filePath: pdfFile.path, detectEncoding: true })
       if (pdfTextRequestIdRef.current !== requestId) return
       pdfTextCacheRef.current = { filePath: pdfFile.path, text: extractedText }
 
@@ -684,8 +686,8 @@ const TranslatePage: FC = () => {
 
         try {
           const result = isDocument
-            ? await window.api.file.readExternal(file.path, true)
-            : await window.api.fs.readText(file.path)
+            ? await ipcApi.request('file.read_external', { filePath: file.path, detectEncoding: true })
+            : await ipcApi.request('file.fs.read_text', { pathOrUrl: file.path })
           appendTranslateInput(result)
         } catch (error) {
           logger.error('Failed to read file.', error as Error)
@@ -844,13 +846,13 @@ const TranslatePage: FC = () => {
             toast.info(t('common.file.not_supported', { type: getFileExtension(file.name) }))
             return
           }
-          const tempFilePath = await window.api.file.createTempFile(file.name)
+          const tempFilePath = await ipcApi.request('file.create_temp_file', { fileName: file.name })
           const arrayBuffer = await file.arrayBuffer()
           const uint8Array = new Uint8Array(arrayBuffer)
-          await window.api.file.write(tempFilePath, uint8Array)
-          selectedFile = await window.api.file.get(tempFilePath)
+          await ipcApi.request('file.write', { filePath: tempFilePath, data: uint8Array })
+          selectedFile = await ipcApi.request('file.get', { filePath: tempFilePath })
         } else {
-          selectedFile = await window.api.file.get(filePath)
+          selectedFile = await ipcApi.request('file.get', { filePath })
         }
 
         if (!selectedFile) {

@@ -16,6 +16,7 @@ import {
   Spinner,
   Tooltip
 } from '@cherrystudio/ui'
+import { ipcApi } from '@renderer/ipc'
 import { restoreFromWebdav } from '@renderer/services/BackupService'
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
@@ -77,7 +78,7 @@ export function WebdavBackupManager({
 
     setLoading(true)
     try {
-      const files = await window.api.backup.listWebdavFiles({
+      const files = await ipcApi.request('backup.webdav.list', {
         webdavHost,
         webdavUser,
         webdavPass,
@@ -157,12 +158,15 @@ export function WebdavBackupManager({
     try {
       // 依次删除选中的文件
       for (const key of selectedRowKeys) {
-        await window.api.backup.deleteWebdavFile(key.toString(), {
-          webdavHost,
-          webdavUser,
-          webdavPass,
-          webdavPath,
-          allowSelfSignedTls
+        await ipcApi.request('backup.webdav.delete', {
+          fileName: key.toString(),
+          config: {
+            webdavHost,
+            webdavUser,
+            webdavPass,
+            webdavPath,
+            allowSelfSignedTls
+          }
         })
       }
       toast.success(t('settings.data.webdav.backup.manager.delete.success.multiple', { count: selectedRowKeys.length }))
@@ -197,12 +201,15 @@ export function WebdavBackupManager({
 
     setDeleting(true)
     try {
-      await window.api.backup.deleteWebdavFile(fileName, {
-        webdavHost,
-        webdavUser,
-        webdavPass,
-        webdavPath,
-        allowSelfSignedTls
+      await ipcApi.request('backup.webdav.delete', {
+        fileName,
+        config: {
+          webdavHost,
+          webdavUser,
+          webdavPass,
+          webdavPath,
+          allowSelfSignedTls
+        }
       })
       toast.success(t('settings.data.webdav.backup.manager.delete.success.single'))
       await fetchBackupFiles()

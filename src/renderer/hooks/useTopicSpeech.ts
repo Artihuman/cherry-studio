@@ -3,7 +3,7 @@ import { useEffect, useEffectEvent } from 'react'
 import { messageProjectionService } from '@renderer/services/aiTransport'
 import { autoReadService } from '@renderer/services/voice'
 import type { ExecutionContentUpdate } from '@renderer/types/message'
-import { projectedReplies, type ProjectedReply, type TopicView } from '@renderer/utils/message/projectedReplies'
+import { type ProjectedReply, projectedReplies, type TopicView } from '@renderer/utils/message'
 import type { ProjectedExecution } from '@shared/ai/messageProjection'
 import type { ActiveExecution } from '@shared/ai/transport'
 

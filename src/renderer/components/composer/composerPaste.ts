@@ -1,9 +1,12 @@
-import type { JSONContent } from '@tiptap/core'
+import { type JSONContent } from '@tiptap/core'
 import { AllSelection, type EditorState } from '@tiptap/pm/state'
 
-import type { ComposerAttachment } from '@renderer/utils/message/composerAttachment'
-import type { ComposerClipboardFragment, ComposerClipboardToken } from '@renderer/utils/message/composerClipboard'
-import { createComposerAttachmentFromComposerClipboardToken } from '@renderer/utils/message/composerClipboard'
+import {
+  type ComposerAttachment,
+  type ComposerClipboardFragment,
+  type ComposerClipboardToken,
+  createComposerAttachmentFromComposerClipboardToken
+} from '@renderer/utils/message'
 
 import {
   type ComposerTokenMarkerRule,

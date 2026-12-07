@@ -17,6 +17,7 @@ import {
   Spinner,
   Tooltip
 } from '@cherrystudio/ui'
+import { ipcApi } from '@renderer/ipc'
 import { restoreFromLocal } from '@renderer/services/BackupService'
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
@@ -54,7 +55,7 @@ export function LocalBackupManager({ visible, onClose, localBackupDir, restoreMe
 
     setLoading(true)
     try {
-      const files = await window.api.backup.listLocalBackupFiles(localBackupDir)
+      const files = await ipcApi.request('backup.local.list', { localBackupDir })
       setBackupFiles(files)
       setSelectedRowKeys((keys) => retainListedBackupKeys(keys, files))
     } catch {
@@ -123,7 +124,7 @@ export function LocalBackupManager({ visible, onClose, localBackupDir, restoreMe
     try {
       // Delete selected files one by one
       for (const key of selectedRowKeys) {
-        await window.api.backup.deleteLocalBackupFile(key.toString(), localBackupDir)
+        await ipcApi.request('backup.local.delete', { fileName: key.toString(), localBackupDir })
       }
       toast.success(t('settings.data.local.backup.manager.delete.success.multiple', { count: selectedRowKeys.length }))
       setSelectedRowKeys([])
@@ -152,7 +153,7 @@ export function LocalBackupManager({ visible, onClose, localBackupDir, restoreMe
 
     setDeleting(true)
     try {
-      await window.api.backup.deleteLocalBackupFile(fileName, localBackupDir)
+      await ipcApi.request('backup.local.delete', { fileName, localBackupDir })
       toast.success(t('settings.data.local.backup.manager.delete.success.single'))
       await fetchBackupFiles()
     } catch {

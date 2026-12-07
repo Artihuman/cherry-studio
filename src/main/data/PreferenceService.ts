@@ -1,5 +1,5 @@
 import { and, eq } from 'drizzle-orm'
-import { BrowserWindow, type IpcMainInvokeEvent } from 'electron'
+import { BrowserWindow, ipcMain, type IpcMainInvokeEvent } from 'electron'
 import { isEqual } from 'es-toolkit/compat'
 
 import { application } from '@application'
@@ -269,16 +269,32 @@ export class PreferenceService extends BaseService {
   }
 
   /**
+   * Register a Preference channel natively.
+   *
+   * Preference is an infrastructure subsystem, not an IpcApi business surface (see
+   * ipc-migration-guide → Not In Scope), so it keeps its own registration. Gating
+   * and lifecycle cleanup are unchanged: every channel verifies its caller before
+   * the listener runs, and the handler is removed on stop/destroy.
+   */
+  private handleChannel<A extends unknown[]>(
+    channel: string,
+    listener: (event: IpcMainInvokeEvent, ...args: A) => unknown
+  ): void {
+    ipcMain.handle(channel, (event: IpcMainInvokeEvent, ...args: A) => listener(event, ...args))
+    this.registerDisposable(() => ipcMain.removeHandler(channel))
+  }
+
+  /**
    * Register IPC handlers for preference operations
    * Provides communication interface between main and renderer processes
    */
   private registerIpcHandlers(): void {
-    this.ipcHandle(IpcChannel.Preference_Get, (event, key: UnifiedPreferenceKeyType) => {
+    this.handleChannel(IpcChannel.Preference_Get, (event, key: UnifiedPreferenceKeyType) => {
       this.assertTrustedSender(event, IpcChannel.Preference_Get)
       return this.get(key)
     })
 
-    this.ipcHandle(
+    this.handleChannel(
       IpcChannel.Preference_Set,
       async (event, key: UnifiedPreferenceKeyType, value: UnifiedPreferenceType[UnifiedPreferenceKeyType]) => {
         this.assertTrustedSender(event, IpcChannel.Preference_Set)
@@ -286,22 +302,22 @@ export class PreferenceService extends BaseService {
       }
     )
 
-    this.ipcHandle(IpcChannel.Preference_GetMultipleRaw, (event, keys: UnifiedPreferenceKeyType[]) => {
+    this.handleChannel(IpcChannel.Preference_GetMultipleRaw, (event, keys: UnifiedPreferenceKeyType[]) => {
       this.assertTrustedSender(event, IpcChannel.Preference_GetMultipleRaw)
       return this.getMultipleRaw(keys)
     })
 
-    this.ipcHandle(IpcChannel.Preference_SetMultiple, async (event, updates: Partial<UnifiedPreferenceType>) => {
+    this.handleChannel(IpcChannel.Preference_SetMultiple, async (event, updates: Partial<UnifiedPreferenceType>) => {
       this.assertTrustedSender(event, IpcChannel.Preference_SetMultiple)
       await this.setMultiple(updates)
     })
 
-    this.ipcHandle(IpcChannel.Preference_GetAll, (event) => {
+    this.handleChannel(IpcChannel.Preference_GetAll, (event) => {
       this.assertTrustedSender(event, IpcChannel.Preference_GetAll)
       return this.getAll()
     })
 
-    this.ipcHandle(IpcChannel.Preference_Subscribe, async (event, keys: string[]) => {
+    this.handleChannel(IpcChannel.Preference_Subscribe, async (event, keys: string[]) => {
       this.assertTrustedSender(event, IpcChannel.Preference_Subscribe)
       const windowId = BrowserWindow.fromWebContents(event.sender)?.id
       if (windowId === undefined) {
@@ -318,8 +334,8 @@ export class PreferenceService extends BaseService {
 
   /**
    * Source-trust gate for the Preference IPC channels: only the app's own
-   * top-level renderer frames pass (see `core/security/validateSender`; the ipcHandle
-   * sugar itself does not validate senders). Rejections are logged, not
+   * top-level renderer frames pass (see `core/security/validateSender`; native
+   * `ipcMain.handle` does not validate senders). Rejections are logged, not
    * throttled — same stance as `IpcApiService.handleRequest`.
    */
   private assertTrustedSender(event: IpcMainInvokeEvent, channel: string): void {

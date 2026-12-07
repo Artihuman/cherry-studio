@@ -1,4 +1,4 @@
-import { messagePartsAt, type MessagePartRows } from '@renderer/utils/message/messagePartRows'
+import { type MessagePartRows, messagePartsAt } from '@renderer/utils/message'
 
 import { projectCompletedMessageParts } from '../blocks/messagePartLayouts'
 import type { MessageListItem } from '../types'

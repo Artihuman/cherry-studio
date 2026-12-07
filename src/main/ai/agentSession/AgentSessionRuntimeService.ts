@@ -65,7 +65,6 @@ import { AGENT_SESSION_GOAL_CACHE_KEY, type AgentSessionGoal } from '@shared/ai/
 import {
   AGENT_SESSION_RUNTIME_CONTROLS_CACHE_KEY,
   BUILTIN_AGENT_COMPACTION_SUMMARIES,
-  resolveAgentPromptSuggestionCapability,
   type AgentSessionRuntimeControls
 } from '@shared/ai/agentSessionRuntimeControls'
 import {
@@ -106,7 +105,6 @@ import {
   type LocalAgentSessionView
 } from '@shared/ai/localAgent'
 import type { LocalAgentTurnUsage } from '@shared/ai/localAgentUsage'
-import { supportsPromptSuggestion, type PromptSuggestionCapability } from '@shared/ai/promptSuggestion'
 import type { AiToolApprovalRespondResponse } from '@shared/ai/transport'
 import {
   AgentTypeSchema,
@@ -766,30 +764,12 @@ export class AgentSessionRuntimeService extends BaseService {
     return isAgentSessionRuntimeTurnLive(entry.runtimeState, turn)
   }
 
-  private promptSuggestionCapability(
-    entry: AgentSessionRuntimeEntry,
-    connection?: AgentRuntimeConnection
-  ): PromptSuggestionCapability {
-    const agentType = AgentTypeSchema.safeParse(entry.agentType).data
-    const declared = resolveAgentPromptSuggestionCapability(
-      agentType,
-      connection?.localRuntime?.presetId ?? agentService.getAgent(entry.agentId)?.localRuntime?.presetId
-    )
-    if (connection && supportsPromptSuggestion(declared) && !connection.predictPrompt) {
-      return { source: 'unavailable', reason: 'Active session connection does not expose native prompt suggestions' }
-    }
-    return declared
-  }
-
   async predictPrompt(
     input: InputFor<'ai.agent.session.predict_prompt'>
   ): Promise<{ supported: boolean; text: string }> {
     const entry = this.entries.get(input.sessionId)
     const connection = entry && this.currentConnection(entry)
-    const supported = entry
-      ? supportsPromptSuggestion(this.promptSuggestionCapability(entry, connection)) &&
-        (!connection || !!connection.predictPrompt)
-      : true
+    const supported = !connection || !!connection.predictPrompt
     const empty = { supported, text: '' }
     const prediction = entry?.prediction
     if (!supported || !prediction || prediction.replyId !== input.replyId) return empty
@@ -807,13 +787,7 @@ export class AgentSessionRuntimeService extends BaseService {
   private startPromptPrediction(entry: AgentSessionRuntimeEntry): void {
     const connection = this.currentConnection(entry)
     const turn = getAgentSessionRuntimeCurrentTurn(entry.runtimeState)
-    if (
-      !turn ||
-      !connection?.predictPrompt ||
-      !supportsPromptSuggestion(this.promptSuggestionCapability(entry, connection)) ||
-      entry.prediction?.replyId === turn.runId
-    )
-      return
+    if (!turn || !connection?.predictPrompt || entry.prediction?.replyId === turn.runId) return
     const modelId = entry.modelId
     const localModelId = connection.localSessionInfo?.activeModel?.id
     if (entry.agentType === 'local' && !localModelId) return
@@ -3297,16 +3271,6 @@ export class AgentSessionRuntimeService extends BaseService {
         if (agentSessionService.updateGeneratedName(entry.sessionId, event.title))
           application.get('IpcApiService').broadcast('ai.agent.session.auto_renamed', { sessionId: entry.sessionId })
         break
-      case 'session-info': {
-        if (event.title === null && agentSessionService.clearGeneratedName(entry.sessionId))
-          application.get('IpcApiService').broadcast('ai.agent.session.auto_renamed', { sessionId: entry.sessionId })
-        if (typeof event.updatedAt === 'string') {
-          const timestampMs = Date.parse(event.updatedAt)
-          if (Number.isFinite(timestampMs) && timestampMs > 0)
-            agentSessionService.advanceLastActivityAt(entry.sessionId, timestampMs)
-        }
-        break
-      }
       case 'notice': {
         const window = getFullChromeWindowInfos().find((window) => window.isFocused)
         if (window)
@@ -3783,7 +3747,6 @@ export class AgentSessionRuntimeService extends BaseService {
         : agentType
           ? BUILTIN_AGENT_COMPACTION_SUMMARIES[agentType]
           : 'unavailable'
-    const promptSuggestion = this.promptSuggestionCapability(entry, connection)
     application.get('CacheService').setShared(
       AGENT_SESSION_RUNTIME_CONTROLS_CACHE_KEY(entry.sessionId),
       connection && generation
@@ -3791,7 +3754,6 @@ export class AgentSessionRuntimeService extends BaseService {
             generation,
             compact: !!compact,
             compactionSummary,
-            promptSuggestion,
             ...(compact && connection.compactWithInstructions && { compactWithInstructions: true }),
             durableFollowUp: connection.threadInput?.followUp?.persistence === 'durable'
           }

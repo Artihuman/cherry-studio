@@ -14,6 +14,7 @@ import { evaluateToolGuards } from '@main/ai/toolApproval/toolGuards'
 import { evaluateUserDataSqliteGuard, normalizePiNativePathInput } from '@main/ai/toolApproval/userDataSqliteGuard'
 import { t } from '@main/i18n'
 import { canonicalizePathForContainment } from '@main/utils/file'
+import { rtkRewrite } from '@main/utils/rtk'
 import { PI_BUILTIN_TOOLS } from '@shared/ai/piBuiltinTools'
 import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
 
@@ -25,7 +26,6 @@ export interface PiApprovalContext {
   getInteractionState(): ToolGuardInteractionState
   getPermissionMode(): AgentPermissionMode | undefined
   isDisabled(toolName: string): boolean
-  rewriteBashCommand?(command: string): Promise<string | null>
   autoApprovedTools: ReadonlySet<string>
   approvalRequiredTools: ReadonlySet<string>
   nonBypassableApprovalTools: ReadonlySet<string>
@@ -75,7 +75,7 @@ export async function readPiApprovalFacts(
   const miseMutation = command ? (detectMiseMutation(command) ?? undefined) : undefined
   const rewritten =
     name === 'bash' && !disabled && !sqlite && !globalInstall && !miseMutation && command
-      ? await ctx.rewriteBashCommand?.(command)
+      ? await rtkRewrite(command)
       : undefined
   const commandPolicy = command && !disabled ? await checkPiCommand(ctx, name, mode, command, rewritten) : undefined
   const guard = ctx.builtinRole

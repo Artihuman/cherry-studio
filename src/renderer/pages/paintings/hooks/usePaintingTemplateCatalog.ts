@@ -1,4 +1,5 @@
 import { useBundledCatalog } from '@renderer/hooks/useBundledCatalog'
+import { ipcApi } from '@renderer/ipc'
 import { joinPath } from '@renderer/utils/path'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 import { toFileUrl } from '@shared/utils/file'
@@ -61,11 +62,14 @@ function shuffleTemplates(templates: PaintingTemplatePreset[]) {
 async function loadPaintingTemplateCatalog(resourcesPath: string, language: string): Promise<PaintingTemplatePreset[]> {
   const resourceRoot = joinPath(resourcesPath, PAINTING_TEMPLATE_RESOURCE_DIRECTORY)
   const [manifestContent, translationContent] = await Promise.all([
-    window.api.fs.read(joinPath(resourceRoot, 'catalog.json'), 'utf-8'),
-    window.api.fs.read(joinPath(resourceRoot, `locales/${getLocaleFileName(language)}`), 'utf-8')
+    ipcApi.request('file.fs.read', { pathOrUrl: joinPath(resourceRoot, 'catalog.json'), encoding: 'utf-8' }),
+    ipcApi.request('file.fs.read', {
+      pathOrUrl: joinPath(resourceRoot, `locales/${getLocaleFileName(language)}`),
+      encoding: 'utf-8'
+    })
   ])
-  const manifest = normalizeManifest(JSON.parse(manifestContent))
-  const translations = normalizeTranslations(JSON.parse(translationContent))
+  const manifest = normalizeManifest(JSON.parse(manifestContent as string))
+  const translations = normalizeTranslations(JSON.parse(translationContent as string))
 
   const templates = manifest.map((id) => {
     const translation = translations[id]

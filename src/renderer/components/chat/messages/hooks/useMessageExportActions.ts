@@ -55,11 +55,11 @@ export function useMessageExportActions({
   )
 
   const saveTextFile = useCallback((fileName: string, content: string) => {
-    return window.api.file.save(fileName, content)
+    return ipcApi.request('file.save', { path: fileName, content })
   }, [])
 
   const saveImage = useCallback((fileName: string, dataUrl: string) => {
-    return window.api.file.saveImage(fileName, dataUrl)
+    return ipcApi.request('file.save_image', { name: fileName, data: dataUrl })
   }, [])
 
   const exportToWord = useCallback(async (markdown: string, title: string) => {

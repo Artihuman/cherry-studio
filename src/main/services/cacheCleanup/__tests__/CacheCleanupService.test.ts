@@ -400,7 +400,9 @@ describe('CacheCleanupService', () => {
     const external = rootPath('External')
     await writeTestFile(path.join(external, 'secret.bin'), Buffer.alloc(23))
     await fs.mkdir(rootPath('Home'), { recursive: true })
-    await fs.symlink(external, rootPath('Home', 'trace'))
+    // `junction` is a directory reparse point, which Windows lets an
+    // unprivileged process create; the type argument is ignored on POSIX.
+    await fs.symlink(external, rootPath('Home', 'trace'), 'junction')
 
     const result = await cacheCleanupService.inspect(['normal_cache'])
 
@@ -580,7 +582,7 @@ describe('CacheCleanupService', () => {
     const orphanLink = rootPath('Data', 'KnowledgeBase', orphanBaseId)
     await writeTestFile(path.join(externalBase, 'keep.bin'), 'keep')
     await fs.mkdir(path.dirname(orphanLink), { recursive: true })
-    await fs.symlink(externalBase, orphanLink)
+    await fs.symlink(externalBase, orphanLink, 'junction')
 
     const inspection = await cacheCleanupService.inspect(['orphaned_data'])
     const cleanup = await cacheCleanupService.run(['orphaned_data'])
@@ -599,7 +601,7 @@ describe('CacheCleanupService', () => {
     await writeTestFile(path.join(externalBase, '.cherry', 'index.sqlite'), 'keep')
     const oldMtime = new Date(Date.now() - 10 * 60 * 1000)
     await fs.utimes(externalBase, oldMtime, oldMtime)
-    await fs.symlink(externalData, rootPath('Data'))
+    await fs.symlink(externalData, rootPath('Data'), 'junction')
 
     const inspection = await cacheCleanupService.inspect(['orphaned_data'])
     const cleanup = await cacheCleanupService.run(['orphaned_data'])
@@ -692,8 +694,8 @@ describe('CacheCleanupService', () => {
       await writeTestFile(path.join(targetPath, 'custom', 'unknown.bin'), 'remove')
     }
     await fs.mkdir(externalPath)
-    await fs.symlink(externalPath, path.join(legacyDirectories[0], 'custom', 'external-link'))
-    await fs.symlink(externalPath, path.join(restoreDirectories[0], 'custom', 'external-link'))
+    await fs.symlink(externalPath, path.join(legacyDirectories[0], 'custom', 'external-link'), 'junction')
+    await fs.symlink(externalPath, path.join(restoreDirectories[0], 'custom', 'external-link'), 'junction')
 
     const groups = ['legacy_v1', 'orphaned_data'] as const
     const inspection = await cacheCleanupService.inspect([...groups])
@@ -785,7 +787,10 @@ describe('CacheCleanupService', () => {
     await expectMissing(`${legacyMemory}-wal`, `${legacyMemory}-shm`)
   })
 
-  it('does not follow a symbolic link at the legacy database path', async () => {
+  // A file symlink needs SeCreateSymbolicLinkPrivilege on Windows, unlike the
+  // directory junctions above — nothing unprivileged can stand in for it.
+  // oxlint-disable-next-line native-platform/explicit-tags -- Skipped on the only host it cannot run on.
+  it.skipIf(process.platform === 'win32')('does not follow a symbolic link at the legacy database path', async () => {
     const externalMemoryDirectory = rootPath('ExternalMemory')
     const externalMemory = path.join(externalMemoryDirectory, 'memories.db')
     await fs.mkdir(externalMemoryDirectory)
@@ -909,7 +914,8 @@ describe('CacheCleanupService', () => {
     })
   })
 
-  it('does not follow the old predictable cleanup temp-file symlink', async () => {
+  // oxlint-disable-next-line native-platform/explicit-tags -- Skipped on the only host it cannot run on.
+  it.skipIf(process.platform === 'win32')('does not follow the old predictable cleanup temp-file symlink', async () => {
     const executablePath = rootPath('CherryStudio')
     const homeConfigPath = rootPath('HomeConfig', 'config.json')
     const predictableTempPath = `${homeConfigPath}.cleanup.tmp`

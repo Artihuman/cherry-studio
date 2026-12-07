@@ -23,7 +23,7 @@ const shortcutsMock = vi.hoisted(() => ({
 
 const setTimeoutTimerMock = vi.hoisted(() => vi.fn((_key: string, callback: () => void) => callback()))
 const clearTimeoutTimerMock = vi.hoisted(() => vi.fn())
-const registrationConflictMock = vi.hoisted(() => vi.fn(() => vi.fn()))
+const registrationConflictMock = vi.hoisted(() => vi.fn<(handler?: unknown) => () => void>(() => vi.fn()))
 const preferenceServiceSetMultipleMock = vi.hoisted(() => vi.fn())
 
 vi.mock('react-i18next', () => ({
@@ -38,6 +38,14 @@ vi.mock('react-i18next', () => ({
 
 vi.mock('@renderer/hooks/useTheme', () => ({
   useTheme: () => ({ theme: 'light' })
+}))
+
+vi.mock('@renderer/ipc', () => ({
+  useIpcOn: (event: string, handler: unknown) => {
+    if (event === 'shortcut.registration_conflict') {
+      registrationConflictMock(handler)
+    }
+  }
 }))
 
 // The page reads `?command=<id>` to focus one row; rendered without a router, the real hook
@@ -196,12 +204,6 @@ describe('ShortcutSettings shortcut recorder', () => {
     setTimeoutTimerMock.mockClear()
     clearTimeoutTimerMock.mockClear()
     registrationConflictMock.mockClear()
-
-    window.api = {
-      shortcut: {
-        onRegistrationConflict: registrationConflictMock
-      }
-    } as unknown as typeof window.api
   })
 
   it('allows toggling the real exit fullscreen shortcut while keeping Escape fixed', async () => {

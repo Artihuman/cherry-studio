@@ -35,7 +35,7 @@ import { application } from '@application'
 import { loggerService } from '@logger'
 import { logFailure } from '@main/core/logger/logFailure'
 import { WindowType } from '@main/core/window/types'
-import { isMigrationChainPrefix, readAppliedChain } from '@main/data/db/restore/appliedChain'
+import { readAppliedChain } from '@main/data/db/restore/appliedChain'
 import { checkpointTruncateAssert } from '@main/data/db/restore/checkpoint'
 import { hashDbFile } from '@main/data/db/restore/hashDbFile'
 import { readRestoreJournal, type RestoreJournal, writeRestoreJournal } from '@main/data/db/restore/restoreJournal'
@@ -47,7 +47,6 @@ import { IdleTimeoutController } from '@main/utils/IdleTimeoutController'
 import { resolveAndValidatePath } from '@main/utils/legacyFile'
 import { getDeviceType, getHostname } from '@main/utils/system'
 import { assertZipEntriesWithin } from '@main/utils/zipSafety'
-import { IpcChannel } from '@shared/IpcChannel'
 import {
   BACKUP_ACTIVE_WRITERS_ERROR_CODE,
   BACKUP_BACKGROUND_TASKS_ERROR_CODE,
@@ -365,7 +364,7 @@ class BackupManager {
     const outputDirectory = destinationPath ?? this.backupDir
     const outputFileName = destinationPath ? fileName : `${randomUUID()}-${path.basename(fileName)}`
     const backupedFilePath = resolveAndValidatePath(outputDirectory, outputFileName)
-    const onProgress = this.onProgress(IpcChannel.BackupProgress, true)
+    const onProgress = this.onProgress('backup.progress', true)
     const workDir = await this.createOperationDir('create')
     let output: AtomicWriteStream | undefined
 
@@ -764,7 +763,7 @@ class BackupManager {
   }
 
   private async restoreUnlocked(backupPath: string): Promise<void> {
-    const onProgress = this.onProgress(IpcChannel.RestoreProgress, true)
+    const onProgress = this.onProgress('backup.restore_progress', true)
     const extractionDir = await this.createOperationDir('extract')
 
     try {
@@ -803,7 +802,7 @@ class BackupManager {
    * and file resources with aside-first rollback semantics.
    */
   private async restoreDirect(extractionDir: string): Promise<void> {
-    const onProgress = this.onProgress(IpcChannel.RestoreProgress, true)
+    const onProgress = this.onProgress('backup.restore_progress', true)
     const userDataPath = application.getPath('app.userdata')
     const stagingRoot = application.getPath('feature.backup.restore.staging')
     const restoreId = randomUUID()
@@ -1138,7 +1137,12 @@ class BackupManager {
       )
       return true
     }
-    return isMigrationChainPrefix(chain, bundled)
+    if (chain.length > bundled.length) {
+      return false
+    }
+    return chain.every(
+      (item, index) => item.folderMillis === bundled[index].folderMillis && item.hash === bundled[index].hash
+    )
   }
 
   private async createJournalResource(input: {
@@ -1542,9 +1546,9 @@ class BackupManager {
    * Create a progress callback that sends IPC message and optionally logs.
    * copying_files stage is never logged as it generates too many logs.
    */
-  private onProgress = (channel: IpcChannel, shouldLog: boolean) => {
+  private onProgress = (event: 'backup.progress' | 'backup.restore_progress', shouldLog: boolean) => {
     return (processData: ProgressData) => {
-      application.get('WindowManager').broadcastToType(WindowType.Main, channel, processData)
+      application.get('IpcApiService').broadcastToType(WindowType.Main, event, processData)
       // Never log copying_files as it generates too many log entries
       if (shouldLog && processData.stage !== 'copying_files') {
         logger.info('Backup progress', processData)

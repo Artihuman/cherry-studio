@@ -2102,7 +2102,11 @@ describe('MainWindowService', () => {
 
         svc.quoteToMainWindow('Selected text', { id: 9001 } as any)
 
-        expect(subWindow.webContents.send).toHaveBeenCalledWith(IpcChannel.App_QuoteToMain, 'Selected text')
+        expect(subWindow.webContents.send).toHaveBeenCalledWith(
+          IpcChannel.IpcApi_Event,
+          'window.quote',
+          'Selected text'
+        )
         // Must NOT force the main window to the front when quoting from a sub window.
         expect(win.show).not.toHaveBeenCalled()
         expect(win.focus).not.toHaveBeenCalled()
@@ -2120,7 +2124,7 @@ describe('MainWindowService', () => {
       expect(win.show).toHaveBeenCalled()
       expect(win.focus).toHaveBeenCalled()
       vi.advanceTimersByTime(100)
-      expect(win.webContents.send).toHaveBeenCalledWith(IpcChannel.App_QuoteToMain, 'Selected text')
+      expect(win.webContents.send).toHaveBeenCalledWith(IpcChannel.IpcApi_Event, 'window.quote', 'Selected text')
     })
 
     it('routes quotes from a non-SubWindow helper window (selection toolbar) to the main window', () => {
@@ -2132,7 +2136,7 @@ describe('MainWindowService', () => {
       expect(win.show).toHaveBeenCalled()
       expect(win.focus).toHaveBeenCalled()
       vi.advanceTimersByTime(100)
-      expect(win.webContents.send).toHaveBeenCalledWith(IpcChannel.App_QuoteToMain, 'Selected text')
+      expect(win.webContents.send).toHaveBeenCalledWith(IpcChannel.IpcApi_Event, 'window.quote', 'Selected text')
     })
 
     it('falls back to the main window when the sender window cannot be resolved', () => {
@@ -2143,7 +2147,7 @@ describe('MainWindowService', () => {
       expect(win.show).toHaveBeenCalled()
       expect(win.focus).toHaveBeenCalled()
       vi.advanceTimersByTime(100)
-      expect(win.webContents.send).toHaveBeenCalledWith(IpcChannel.App_QuoteToMain, 'Selected text')
+      expect(win.webContents.send).toHaveBeenCalledWith(IpcChannel.IpcApi_Event, 'window.quote', 'Selected text')
     })
 
     it('falls back to the main window when the SubWindow has been destroyed', () => {
@@ -2159,7 +2163,7 @@ describe('MainWindowService', () => {
       expect(win.show).toHaveBeenCalled()
       expect(win.focus).toHaveBeenCalled()
       vi.advanceTimersByTime(100)
-      expect(win.webContents.send).toHaveBeenCalledWith(IpcChannel.App_QuoteToMain, 'Selected text')
+      expect(win.webContents.send).toHaveBeenCalledWith(IpcChannel.IpcApi_Event, 'window.quote', 'Selected text')
     })
 
     it('falls back to reopening via WindowManager when there is no main window', () => {
@@ -2172,37 +2176,6 @@ describe('MainWindowService', () => {
       // The rebuild goes through WindowManager's open path and, with no live
       // main window at send time, nothing is delivered anywhere.
       expect(windowManagerMock.open).toHaveBeenCalled()
-      expect(win.webContents.send).not.toHaveBeenCalled()
-    })
-
-    it('forwards event.sender from the registered IPC handler and routes the quote to the originating SubWindow', () => {
-      ;(svc as any).registerIpcHandlers()
-
-      // Exercise the actual wiring instead of the method directly: a wrong
-      // channel constant or a dropped/misordered text argument fails here.
-      const registered = ((svc as any).ipcHandle.mock.calls as [string, (event: unknown, text: string) => void][]).find(
-        ([channel]) => channel === IpcChannel.App_QuoteToMain
-      )
-      expect(registered, 'handler must be registered under App_QuoteToMain').toBeDefined()
-
-      const subWindow = createMockWindow()
-      windowManagerMock.getWindowIdByWebContents.mockReturnValue('sub-window-1')
-      windowManagerMock.getWindowType.mockReturnValue(WindowType.SubWindow)
-      windowManagerMock.getWindow.mockReturnValue(subWindow)
-
-      const [, handler] = registered!
-      const senderWebContents = { id: 9001 }
-      handler({ sender: senderWebContents }, 'Selected text')
-
-      // Regression guard for the original bug: if the handler drops event.sender,
-      // the sender is never resolved and the quote silently falls back to the
-      // main window — the two assertions below catch exactly that.
-      expect(windowManagerMock.getWindowIdByWebContents).toHaveBeenCalledWith(senderWebContents)
-      expect(subWindow.webContents.send).toHaveBeenCalledWith(IpcChannel.App_QuoteToMain, 'Selected text')
-
-      vi.advanceTimersByTime(100)
-      expect(win.show).not.toHaveBeenCalled()
-      expect(win.focus).not.toHaveBeenCalled()
       expect(win.webContents.send).not.toHaveBeenCalled()
     })
   })

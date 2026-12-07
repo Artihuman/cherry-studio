@@ -1,8 +1,8 @@
-import type { ComposerAttachment } from '@renderer/utils/message/composerAttachment'
 import {
+  type ComposerAttachment,
   composerFileTokenIdFromSourceId,
   getComposerFileTokenSourceId
-} from '@renderer/utils/message/composerFileTokenSource'
+} from '@renderer/utils/message'
 import type { KnowledgeBase } from '@shared/data/types/knowledge'
 import type { McpResource } from '@shared/types/mcp'
 

@@ -113,6 +113,20 @@ export function buildAgentMcpServers(
       connect: serveAgentMcpServer(() => createAutomationReplServer(session.id, agent.id))
     }
   }
+  if (mountedServers.has(CHERRY_MCP_SERVER.ANDROID)) {
+    servers.android = {
+      name: CHERRY_MCP_SERVER.ANDROID,
+      connect: serveAgentMcpServer(() =>
+        application
+          .get('AndroidEmulatorService')
+          .createMcpEndpoint({
+            ownerId: `agent:${session.id}:${agent.id}`,
+            label: `${agent.name} · ${session.id.slice(0, 8)}`
+          })
+          .createServer()
+      )
+    }
+  }
 
   const workspaceSource = toWorkspaceSource(session)
   servers['cherry-tools'] = {

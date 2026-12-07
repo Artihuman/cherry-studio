@@ -1,6 +1,6 @@
 import { getTopicMessages } from '@renderer/hooks/useTopic'
 import { getAgentSessionMessagesForExport } from '@renderer/services/agentSessionExport'
-import { getNamingTextContent } from '@renderer/utils/message/find'
+import { getNamingTextContent } from '@renderer/utils/message'
 
 export interface ReferenceTranscriptEntry {
   role: string

@@ -1,4 +1,5 @@
 import { buildParamsSchema } from '@cherrystudio/provider-registry'
+import { ipcApi } from '@renderer/ipc'
 import { type FileMetadata } from '@renderer/types/file'
 import { normalizeImageSize } from '@shared/ai/imageSize'
 import { createPaintingGenerateError } from '@shared/ai/paintingGenerateError'
@@ -156,7 +157,7 @@ export async function canonicalGenerate<T extends PaintingData>(
       ? await Promise.all(
           inputImageFiles.map(async (entry) => {
             const onDiskName = `${entry.id}${entry.ext ? `.${entry.ext}` : ''}`
-            const { data, mime } = await window.api.file.binaryImage(onDiskName)
+            const { data, mime } = await ipcApi.request('file.binary_image', { fileId: onDiskName })
             return bytesToDataUrl(new Uint8Array(data), mime)
           })
         )

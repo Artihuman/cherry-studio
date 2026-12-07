@@ -19,7 +19,7 @@
 
 import fs from 'node:fs'
 
-import { BrowserWindow, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
+import { BrowserWindow, ipcMain, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
 import { isEqual } from 'es-toolkit/compat'
 
 import { application } from '@application'
@@ -813,7 +813,7 @@ export class CacheService extends BaseService {
    */
   private registerIpcHandlers(): void {
     // Handle cache sync broadcast from renderer
-    this.ipcOn(IpcChannel.Cache_Sync, (event, message: CacheSyncMessage) => {
+    const onSync = (event: IpcMainEvent, message: CacheSyncMessage) => {
       // One-way channel: drop untrusted messages silently (no reply leg to carry an error).
       if (!this.isTrustedSender(event, IpcChannel.Cache_Sync)) return
 
@@ -850,24 +850,28 @@ export class CacheService extends BaseService {
 
       // Non-shared message types: relay only.
       this.broadcastSync(message, senderWindowId)
-    })
+    }
+
+    ipcMain.on(IpcChannel.Cache_Sync, onSync)
+    this.registerDisposable(() => ipcMain.removeListener(IpcChannel.Cache_Sync, onSync))
 
     // Handle getAllShared request for renderer initialization
-    this.ipcHandle(IpcChannel.Cache_GetAllShared, (event) => {
+    ipcMain.handle(IpcChannel.Cache_GetAllShared, (event) => {
       if (!this.isTrustedSender(event, IpcChannel.Cache_GetAllShared)) {
         throw new Error(`Rejected cache request from untrusted sender: ${IpcChannel.Cache_GetAllShared}`)
       }
       return this.getAllShared()
     })
+    this.registerDisposable(() => ipcMain.removeHandler(IpcChannel.Cache_GetAllShared))
 
     logger.debug('Cache sync IPC handlers registered')
   }
 
   /**
    * Source-trust gate for the Cache IPC channels: only the app's own top-level
-   * renderer frames pass (see `core/security/validateSender`; the ipcOn/ipcHandle sugar
-   * itself does not validate senders). Rejections are logged, not throttled —
-   * same stance as `IpcApiService.handleRequest`.
+   * renderer frames pass (see `core/security/validateSender`; native
+   * `ipcMain.on`/`ipcMain.handle` do not validate senders). Rejections are logged,
+   * not throttled — same stance as `IpcApiService.handleRequest`.
    */
   private isTrustedSender(event: IpcMainEvent | IpcMainInvokeEvent, channel: string): boolean {
     if (validateSender(event)) return true

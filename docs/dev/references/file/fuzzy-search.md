@@ -4,7 +4,7 @@ sources:
   - src/main/services/file/tree/search.ts
   - src/main/services/file/tree/gitignore.ts
   - src/shared/types/file/common.ts
-  - src/main/ipc.ts
+  - src/main/ipc/handlers/file.ts
 ---
 
 # Fuzzy Search for Directory Listings
@@ -14,9 +14,9 @@ Cherry Studio exposes directory listing and fuzzy search through
 `src/main/services/file/tree/search.ts`. Both functions run in the main process;
 renderers receive flat paths or classified entries without building a filesystem index.
 
-These functions are exported by `@main/services/file`, but renderer access is
-still the legacy `window.api.file` surface registered in `src/main/ipc.ts`; they
-are not `fileRequestSchemas` IpcApi routes.
+These functions are exported by `@main/services/file` and dispatched through the
+`file.list_directory` / `file.list_directory_entries` IpcApi routes in
+`src/main/ipc/handlers/file.ts`.
 
 ## Modes
 

@@ -13,13 +13,13 @@ import type { Model } from '@renderer/types/model'
 import { determineCitationSource, toTooltipCitation, withCitationTags } from '@renderer/utils/citation'
 import { isComposerInputTokenKind } from '@renderer/utils/composerTokenPolicy'
 import {
+  getDisplayComposerTokens,
   type MessageCitations,
+  readComposerFileTokenIdSuffix,
   type ResolvedCitationMarkers,
   stripCitationMarkers,
   withToolCitationTags
-} from '@renderer/utils/message/citations'
-import { readComposerFileTokenIdSuffix } from '@renderer/utils/message/composerFileTokenSource'
-import { getDisplayComposerTokens } from '@renderer/utils/message/composerTokens'
+} from '@renderer/utils/message'
 import type { CitationReferenceView } from '@renderer/utils/partsToBlocks'
 import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
 import { createUniqueModelId } from '@shared/data/types/model'

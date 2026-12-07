@@ -1,9 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import {
-  COMPOSER_CLIPBOARD_FRAGMENT_MIME,
-  readComposerClipboardFragment
-} from '@renderer/utils/message/composerClipboard'
+import { COMPOSER_CLIPBOARD_FRAGMENT_MIME, readComposerClipboardFragment } from '@renderer/utils/message'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
 import type { MessageListItem } from '../../types'

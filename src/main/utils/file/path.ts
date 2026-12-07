@@ -1,5 +1,3 @@
-/* oxlint-disable no-unused-vars -- TODO(phase-2): stub exports deferred to Phase 2 alongside their consumer migrations; parameters shape the public signature but are unused until then. */
-
 /**
  * Path utilities — validation and resolution helpers.
  */
@@ -9,15 +7,6 @@ import path from 'node:path'
 
 import { isMac, isWin } from '@main/core/platform'
 import type { AbsoluteFilePath } from '@shared/types/file'
-
-const notImplemented = (op: string): never => {
-  throw new Error(`@main/utils/file/path.${op}: not implemented (deferred to Phase 2)`)
-}
-
-/** Resolve a relative path against a base directory. */
-export function resolvePath(_base: string, _relative: string): string {
-  return notImplemented('resolvePath')
-}
 
 function normalizePathForComparison(value: string): string {
   const resolved = path.resolve(value)
@@ -135,9 +124,4 @@ export async function canWrite(target: AbsoluteFilePath): Promise<boolean> {
   } catch {
     return false
   }
-}
-
-/** Check if a directory is non-empty. */
-export async function isNotEmptyDir(_path: AbsoluteFilePath): Promise<boolean> {
-  return notImplemented('isNotEmptyDir')
 }

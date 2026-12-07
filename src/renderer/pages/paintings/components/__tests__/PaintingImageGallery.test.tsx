@@ -19,9 +19,17 @@ vi.mock('@renderer/components/composer/ComposerToolRuntime', () => ({
   useComposerToolDispatch: () => ({ setFiles })
 }))
 
-vi.mock('@shared/utils/file', () => ({ toSafeFileUrl: (path: string) => `safe://${path}` }))
+import type * as SharedFileUtils from '@shared/utils/file'
 
-vi.mock('@renderer/utils/message/composerAttachment', () => ({
+vi.mock('@shared/utils/file', async (importOriginal) => ({
+  ...(await importOriginal<typeof SharedFileUtils>()),
+  toSafeFileUrl: (path: string) => `safe://${path}`
+}))
+
+import type * as MessageUtils from '@renderer/utils/message'
+
+vi.mock('@renderer/utils/message', async (importOriginal) => ({
+  ...(await importOriginal<typeof MessageUtils>()),
   toComposerAttachments: (metas: { path: string; name: string }[]) =>
     metas.map((m) => ({
       fileTokenSourceId: m.path,

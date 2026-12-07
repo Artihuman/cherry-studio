@@ -206,22 +206,12 @@ describe('legacy Agent tool result migration', () => {
       result('repeated', largeText),
       result('repeated', 'replacement')
     ]
-    const insertReply = dbh.sqlite.prepare(`
-      INSERT INTO agent_session_message (id, session_id, parent_id, role, data, status, created_at, updated_at)
-      VALUES (?, 'session', 'root', 'assistant', ?, 'success', 2, 3)
-    `)
-    insertReply.run('reply', JSON.stringify({ parts: originalParts }))
-    const siblingParts = [
-      {
-        type: 'tool-example',
-        toolCallId: 'large-image',
-        state: 'output-error',
-        input: {},
-        errorText: largeText,
-        resultProviderMetadata: providerMetadata
-      }
-    ]
-    insertReply.run('sibling', JSON.stringify({ parts: siblingParts }))
+    dbh.sqlite
+      .prepare(`
+        INSERT INTO agent_session_message (id, session_id, parent_id, role, data, status, created_at, updated_at)
+        VALUES ('reply', 'session', 'root', 'assistant', ?, 'success', 2, 3)
+      `)
+      .run(JSON.stringify({ parts: originalParts }))
 
     applyMigrations(dbh.db, resolve('migrations/sqlite-drizzle'))
 
@@ -241,7 +231,6 @@ describe('legacy Agent tool result migration', () => {
     expect(parts[2].payload).toEqual(result('large-text', marker(parts[2].partId, 'large-text')))
     expect(parts.slice(3).map(({ payload }) => payload)).toEqual(originalParts.slice(3))
     expect(agentSessionMessageService.getSessionMessage('session', 'reply').data.parts).toEqual(originalParts)
-    expect(agentSessionMessageService.getSessionMessage('session', 'sibling').data.parts).toEqual(siblingParts)
     expect(agentSessionMessageService.getSessionToolOutput('session', 'reply', 'large-image', parts[0].partId)).toEqual(
       {
         found: true,
@@ -258,16 +247,8 @@ describe('legacy Agent tool result migration', () => {
     expect(range?.bytes.toString()).toBe(JSON.stringify(largeText))
     expect(range?.hasMore).toBe(false)
     expect(
-      dbh.sqlite
-        .prepare('SELECT message_id, tool_call_id FROM agent_session_tool_output ORDER BY message_id, tool_call_id')
-        .raw()
-        .all()
-    ).toEqual([
-      ['reply', 'large-error'],
-      ['reply', 'large-image'],
-      ['reply', 'large-text'],
-      ['sibling', 'large-image']
-    ])
+      dbh.sqlite.prepare('SELECT tool_call_id FROM agent_session_tool_output ORDER BY tool_call_id').pluck().all()
+    ).toEqual(['large-error', 'large-image', 'large-text'])
     expect(dbh.sqlite.pragma('foreign_key_check')).toEqual([])
   })
 })

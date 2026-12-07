@@ -6,11 +6,11 @@ import {
   Link2,
   MessageSquareText,
   MessagesSquare,
+  MousePointer2,
   TextQuote,
   ToolCase,
   X
 } from 'lucide-react'
-import { MousePointer2 } from 'lucide-react'
 import {
   type ComponentPropsWithoutRef,
   type ComponentType,
@@ -41,7 +41,7 @@ import { ImagePreviewService } from '@renderer/services/ImagePreviewService'
 import { COMPOSER_FILE_KIND, type ComposerFileKind } from '@renderer/types/file'
 import { formatFileSize } from '@renderer/utils/file'
 import { normalizeFilePreviewPath } from '@renderer/utils/filePreview'
-import type { ComposerAttachment } from '@renderer/utils/message/composerAttachment'
+import type { ComposerAttachment } from '@renderer/utils/message'
 import { type AbsoluteFilePath, FILE_TYPE, type FileUrlString } from '@shared/types/file'
 import { fileUrlToPath } from '@shared/utils/file'
 
@@ -384,7 +384,7 @@ function readPastedTextPreview(path: string) {
   }
   if (cached) pastedTextPreviewCache.delete(path)
 
-  const request = window.api.fs.readText(path).catch((error) => {
+  const request = ipcApi.request('file.fs.read_text', { pathOrUrl: path }).catch((error) => {
     if (pastedTextPreviewCache.get(path)?.request === request) {
       pastedTextPreviewCache.delete(path)
     }

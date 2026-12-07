@@ -18,7 +18,7 @@ import {
 } from '@renderer/components/SettingsPrimitives'
 import { useLocalModel } from '@renderer/hooks/useLocalModel'
 import { useTheme } from '@renderer/hooks/useTheme'
-import { ipcApi } from '@renderer/ipc'
+import { ipcApi, useIpcOn } from '@renderer/ipc'
 import { isMac, isWin } from '@renderer/utils/platform'
 import { DEFAULT_LOCAL_MODEL_BUNDLE_BY_CAPABILITY } from '@shared/data/presets/localModel'
 import type { OutputFor } from '@shared/ipc/types'
@@ -80,11 +80,9 @@ const ScreenshotSettings: FC = () => {
    * the feature on triggers the registration attempt while the user is looking at this row.
    */
   const [shortcutConflict, setShortcutConflict] = useState(false)
-  useEffect(() => {
-    return window.api.shortcut.onRegistrationConflict(({ key, hasConflict }) => {
-      if (key === CAPTURE_SHORTCUT_KEY) setShortcutConflict(hasConflict)
-    })
-  }, [])
+  useIpcOn('shortcut.registration_conflict', ({ key, hasConflict }) => {
+    if (key === CAPTURE_SHORTCUT_KEY) setShortcutConflict(hasConflict)
+  })
 
   const [permissionStatus, setPermissionStatus] = useState<ScreenCaptureStatus | null>(null)
   const [restartRequired, setRestartRequired] = useState(false)

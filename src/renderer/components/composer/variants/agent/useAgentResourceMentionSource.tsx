@@ -1,12 +1,12 @@
-import type { Editor } from '@tiptap/core'
+import { type Editor } from '@tiptap/core'
 import { Folder } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { FileIcon } from '@renderer/components/icons/FileIcon'
+import { ipcApi } from '@renderer/ipc'
 import { isSupportedExtension } from '@renderer/utils/file'
-import type { ComposerAttachment } from '@renderer/utils/message/composerAttachment'
-import { createComposerFileTokenSourceId } from '@renderer/utils/message/composerFileTokenSource'
+import { type ComposerAttachment, createComposerFileTokenSourceId } from '@renderer/utils/message'
 import { type AbsoluteFilePath, AbsoluteFilePathSchema, type DirectoryEntry, FILE_TYPE } from '@shared/types/file'
 import { getFileTypeByExt } from '@shared/utils/file'
 
@@ -160,7 +160,7 @@ export function useAgentResourceMentionSource({
           }
       const execute = async (): Promise<ResourceSearchResult> => {
         const results = await Promise.allSettled(
-          searchPaths.map((dirPath) => window.api.file.listDirectoryEntries(dirPath, options))
+          searchPaths.map((dirPath) => ipcApi.request('file.list_directory_entries', { dirPath, options }))
         )
         return requestGeneration === resourceSearchGenerationRef.current ? results : null
       }

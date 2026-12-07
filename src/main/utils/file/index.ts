@@ -96,10 +96,8 @@ export {
   canonicalizePathForContainment,
   canWrite,
   foldPathSegment,
-  isNotEmptyDir,
   isOutsidePath,
   isPathInside,
-  isSameOrInside,
-  resolvePath
+  isSameOrInside
 } from './path'
 export { getPathStatus, type PathStatus, type PathStatusKind } from './pathStatus'

@@ -1,4 +1,4 @@
-import { concat, foldLayout, single, type Range } from '@renderer/utils/message/projectionRange'
+import { type Range, concat, foldLayout, single } from '@renderer/utils/message'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
 import type { ToolRenderItem } from '../tools/toolResponse'

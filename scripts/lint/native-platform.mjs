@@ -174,16 +174,3 @@ export default {
     }
   }
 }
-
-export const overrides = [
-  {
-    files: ['src/main/core/application/**/*.{test,spec}.ts', 'src/main/services/file/**/*.{test,spec}.ts'],
-    rules: {
-      'native-platform/no-posix-path-mock': 'error'
-    }
-  }
-]
-
-export const ruleSettings = {
-  'native-platform/explicit-tags': 'error'
-}

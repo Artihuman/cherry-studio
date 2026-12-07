@@ -5,6 +5,8 @@ import { Accordion, AccordionContent, AccordionItem, AccordionTrigger, Button, P
 import AppLogo from '@renderer/assets/images/logo.png'
 import { LegacyUpgradeChannels, type LegacyInstallState, type LegacyUpgradeScreen } from '@shared/types/legacyUpgrade'
 
+import { simplestBridge } from '../simplestBridge'
+
 export default function LegacyUpgradeApp({ screen }: { screen: LegacyUpgradeScreen }) {
   const [busy, setBusy] = useState(false)
   const [state, setState] = useState<LegacyInstallState>({ phase: 'idle' })
@@ -15,12 +17,12 @@ export default function LegacyUpgradeApp({ screen }: { screen: LegacyUpgradeScre
     if (!install?.enabled) return
     let live = true
     let received = false
-    const off = window.electron.ipcRenderer.on(LegacyUpgradeChannels.State, (_event, next: LegacyInstallState) => {
+    const off = simplestBridge().ipcRenderer.on(LegacyUpgradeChannels.State, (_event, next: LegacyInstallState) => {
       received = true
       if (live) setState(next)
     })
-    void window.electron.ipcRenderer
-      .invoke(LegacyUpgradeChannels.GetState)
+    void simplestBridge()
+      .ipcRenderer.invoke(LegacyUpgradeChannels.GetState)
       .then((next: LegacyInstallState) => {
         if (live && !received) setState(next)
       })
@@ -36,7 +38,7 @@ export default function LegacyUpgradeApp({ screen }: { screen: LegacyUpgradeScre
   const invoke = async (channel: string, target?: string) => {
     setBusy(true)
     try {
-      await window.electron.ipcRenderer.invoke(channel, ...(target ? [target] : []))
+      await simplestBridge().ipcRenderer.invoke(channel, ...(target ? [target] : []))
     } catch {
       setState({ phase: 'failed' })
     } finally {

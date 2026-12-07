@@ -1,5 +1,6 @@
 import * as z from 'zod'
 
+import { ipcApi } from '@renderer/ipc'
 import type { AgentCatalogPreset } from '@renderer/types/marketplace'
 
 import { useBundledCatalog } from './useBundledCatalog'
@@ -22,8 +23,11 @@ const catalogSchema = z.object({
 })
 
 async function loadAgentCatalog(resourcesPath: string): Promise<AgentCatalogPreset[]> {
-  const content = await window.api.fs.read(resourcesPath + '/data/marketplace-agents.json', 'utf-8')
-  return catalogSchema.parse(JSON.parse(content)).items
+  const content = await ipcApi.request('file.fs.read', {
+    pathOrUrl: resourcesPath + '/data/marketplace-agents.json',
+    encoding: 'utf-8'
+  })
+  return catalogSchema.parse(JSON.parse(content as string)).items
 }
 
 export function useAgentCatalogPresets({ enabled = true }: { enabled?: boolean } = {}) {

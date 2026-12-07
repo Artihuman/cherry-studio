@@ -1058,7 +1058,8 @@ export function LocalAgentDetails({
   const feedbackMessage = result.message
   const classifiedError = feedbackMessage ? classifyLocalAgentError(feedbackMessage) : undefined
   const executablePath = initial.executableOverride ?? detectedPath ?? preset?.executable ?? ''
-  const splitIndex = Math.max(0, executablePath.lastIndexOf('/'), executablePath.lastIndexOf('\\'))
+  const pathCharacters = Array.from(executablePath)
+  const pathMiddle = Math.ceil(pathCharacters.length / 2)
   const needsAuthentication = !result.ok && classifiedError?.kind === 'authentication'
   const installRetry = result.installRetry
   const feedback = feedbackMessage && (
@@ -1215,10 +1216,10 @@ export function LocalAgentDetails({
                         className="h-full min-w-0 flex-1 justify-start rounded-lg px-2.5 text-left font-normal hover:bg-transparent">
                         <span dir="ltr" className="flex min-w-0 font-mono text-xs text-foreground">
                           <span className="min-w-0 overflow-hidden text-ellipsis whitespace-pre">
-                            {executablePath.slice(0, splitIndex)}
+                            {pathCharacters.slice(0, pathMiddle).join('')}
                           </span>
-                          <span className="shrink-0 max-w-full overflow-hidden text-ellipsis whitespace-pre">
-                            {executablePath.slice(splitIndex)}
+                          <span dir="rtl" className="min-w-0 overflow-hidden whitespace-pre">
+                            <bdi dir="ltr">{pathCharacters.slice(pathMiddle).join('')}</bdi>
                           </span>
                         </span>
                       </Button>

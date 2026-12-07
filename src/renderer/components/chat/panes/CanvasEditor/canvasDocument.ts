@@ -1,4 +1,4 @@
-import type { CanvasDocument, CanvasItem } from '@shared/types/canvas'
+import { CANVAS_MAX_ITEMS, type CanvasDocument, type CanvasItem } from '@shared/types/canvas'
 
 export {
   applyCanvasOperations,
@@ -192,12 +192,7 @@ export function moveCanvasItem(document: CanvasDocument, id: string, x: number, 
   }
 }
 
-export function resizeCanvasRectangle(
-  document: CanvasDocument,
-  id: string,
-  width: number,
-  height: number
-): CanvasDocument {
+export function resizeCanvasItem(document: CanvasDocument, id: string, width: number, height: number): CanvasDocument {
   if (!Number.isFinite(width) || !Number.isFinite(height)) return document
   return {
     ...document,
@@ -205,6 +200,7 @@ export function resizeCanvasRectangle(
       item.id === id &&
       isCanvasPositionedItem(item) &&
       (item.type === 'rectangle' ||
+        item.type === 'text' ||
         item.type === 'node' ||
         item.type === 'image' ||
         item.type === 'audio' ||
@@ -219,6 +215,74 @@ export function resizeCanvasRectangle(
         : item
     )
   }
+}
+
+/** Move a selected item by a keyboard-sized step, reusing the drag clamping rules. */
+export function nudgeCanvasItem(document: CanvasDocument, id: string, dx: number, dy: number): CanvasDocument {
+  const item = document.items.find((candidate) => candidate.id === id)
+  if (!item || !isCanvasPositionedItem(item)) return document
+  return moveCanvasItem(document, id, item.x + dx, item.y + dy)
+}
+
+/**
+ * Copy one item, together with a frame's contents and any connector whose ends both got copied.
+ *
+ * Returns `undefined` when the item is not positioned (a connector has no geometry to offset)
+ * or when the copy would push the document past its item limit.
+ */
+export function duplicateCanvasItem(
+  document: CanvasDocument,
+  id: string
+): { document: CanvasDocument; id: string } | undefined {
+  const source = document.items.find((item) => item.id === id)
+  if (!source || !isCanvasPositionedItem(source)) return undefined
+  const members =
+    source.type === 'frame'
+      ? document.items.filter(
+          (item): item is CanvasPositionedItem => isCanvasPositionedItem(item) && item.frameId === source.id
+        )
+      : []
+  const idMap = new Map<string, string>([[source.id, crypto.randomUUID()]])
+  for (const member of members) idMap.set(member.id, crypto.randomUUID())
+  const offset = 24
+  const clones: CanvasItem[] = [source, ...members].map((item) => ({
+    ...item,
+    id: idMap.get(item.id) as string,
+    x: item.x + offset,
+    y: item.y + offset,
+    ...(isCanvasPositionedItem(item) && item.frameId && idMap.has(item.frameId)
+      ? { frameId: idMap.get(item.frameId) }
+      : {})
+  }))
+  for (const item of document.items) {
+    if (item.type !== 'connector') continue
+    const fromId = idMap.get(item.fromId)
+    const toId = idMap.get(item.toId)
+    if (!fromId || !toId) continue
+    clones.push({ ...item, id: crypto.randomUUID(), fromId, toId })
+  }
+  if (document.items.length + clones.length > CANVAS_MAX_ITEMS) return undefined
+  const positioned = clones.filter(isCanvasPositionedItem)
+  return {
+    id: idMap.get(id) as string,
+    document: {
+      ...document,
+      width: Math.max(document.width, ...positioned.map((item) => item.x + item.width)),
+      height: Math.max(document.height, ...positioned.map((item) => item.y + item.height)),
+      items: [...document.items, ...clones]
+    }
+  }
+}
+
+/** Array order is paint order within a type group, so moving the entry moves the item. */
+export function reorderCanvasItem(document: CanvasDocument, id: string, direction: 'front' | 'back'): CanvasDocument {
+  const index = document.items.findIndex((item) => item.id === id)
+  if (index === -1) return document
+  const items = [...document.items]
+  const [item] = items.splice(index, 1)
+  if (direction === 'front') items.push(item)
+  else items.unshift(item)
+  return { ...document, items }
 }
 
 export function updateCanvasText(document: CanvasDocument, id: string, text: string): CanvasDocument {

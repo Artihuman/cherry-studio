@@ -18,6 +18,8 @@ import path from 'node:path'
 
 import { app } from 'electron'
 
+import { applyDataRootRedirects, DATA_CHERRY_HOME } from './dataRoot'
+
 export const CHERRY_HOME_DIRNAME = '.cherrystudio'
 
 function resolveDevProfileRoot(): string | undefined {
@@ -36,7 +38,9 @@ function resolveDevProfileRoot(): string | undefined {
 export const DEV_PROFILE_ROOT = resolveDevProfileRoot()
 export const CHERRY_HOME = DEV_PROFILE_ROOT
   ? path.join(DEV_PROFILE_ROOT, CHERRY_HOME_DIRNAME)
-  : path.join(os.homedir(), CHERRY_HOME_DIRNAME)
+  : // A launch that adopted a data root keeps Cherry home beside it; falling back
+    // to `~/.cherrystudio` would put multi-gigabyte model caches (ovms) on C:.
+    (DATA_CHERRY_HOME ?? path.join(os.homedir(), CHERRY_HOME_DIRNAME))
 export const BOOT_CONFIG_PATH = path.join(CHERRY_HOME, 'boot-config.json')
 
 const DEFAULT_DEV_USER_DATA_SUFFIX = 'Dev'
@@ -82,6 +86,13 @@ export function resolveDevUserDataPath(): string {
   if (DEV_PROFILE_ROOT) return path.join(DEV_PROFILE_ROOT, 'userData')
   return app.getPath('userData') + resolveDevUserDataSuffix()
 }
+
+// Installs that adopted a data root must not touch the system drive. Electron's
+// own writable directories are redirected at the earliest possible point:
+// LOGS_DIR below is the first capture, and `initCrashTelemetry()` starts the
+// crash reporter later in preboot. An explicit dev profile root still wins for
+// logs, because the diversion below runs afterwards.
+applyDataRootRedirects()
 
 // Divert dev logs BEFORE the app.getPath('logs') call below caches Electron's
 // default. That default never sees the dev userData suffix — on macOS it

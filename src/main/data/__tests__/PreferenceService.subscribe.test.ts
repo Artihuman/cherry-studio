@@ -46,15 +46,23 @@ const untrustedEvent = {
 } as unknown as IpcMainInvokeEvent
 
 // Mock lifecycle decorators so `new PreferenceService()` works without the container.
-// The mocked BaseService captures ipcMain handlers we can invoke directly.
+// Registration goes straight to `ipcMain`, so capture channels there.
 const ipcHandlers = new Map<string, (event: IpcMainInvokeEvent, ...args: any[]) => unknown>()
+
+async function captureIpcRegistrations() {
+  const { ipcMain } = (await import('electron')) as any
+  ipcMain.handle.mockImplementation(
+    (channel: string, handler: (event: IpcMainInvokeEvent, ...args: any[]) => unknown) => {
+      ipcHandlers.set(channel, handler)
+    }
+  )
+  ipcMain.removeHandler.mockImplementation((channel: string) => {
+    ipcHandlers.delete(channel)
+  })
+}
 
 vi.mock('@main/core/lifecycle', () => ({
   BaseService: class {
-    protected ipcHandle(channel: string, handler: (event: IpcMainInvokeEvent, ...args: any[]) => unknown) {
-      ipcHandlers.set(channel, handler)
-      return { dispose: () => ipcHandlers.delete(channel) }
-    }
     protected registerInterval() {
       return { dispose: () => {} }
     }
@@ -99,9 +107,10 @@ describe('Preference_Subscribe IPC handler', () => {
     ;({ PreferenceService } = await import('../PreferenceService'))
   }, 30_000)
 
-  beforeEach(() => {
+  beforeEach(async () => {
     vi.clearAllMocks()
     ipcHandlers.clear()
+    await captureIpcRegistrations()
 
     service = new PreferenceService()
     service.onReady()

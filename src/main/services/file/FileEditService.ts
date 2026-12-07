@@ -125,6 +125,11 @@ export class FileEditService extends BaseService {
     const contentHash = hashContent(data)
     const task = (async (): Promise<FileEditWriteResult> => {
       try {
+        // A canvas document that does not parse is worse than a missing file:
+        // committing it drops the canvas from every list (its mirror row is
+        // invalidated) and leaves bytes on disk that nothing can open. Reject
+        // it before the write so the canvas stays intact.
+        await canvasService.assertWritableCanvasContent(lease.path, data)
         const version =
           lease.handle.kind === 'entry'
             ? await application

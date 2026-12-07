@@ -4,6 +4,9 @@ import path from 'path'
 import type { CallToolResult } from '@modelcontextprotocol/server'
 import * as z from 'zod'
 
+import { canvasService } from '@main/services/CanvasService'
+import { AbsoluteFilePathSchema } from '@shared/types/file'
+
 import { logger, validatePath } from '../types'
 
 // Schema definition
@@ -43,11 +46,21 @@ export async function handleWriteTool(args: z.infer<typeof WriteToolSchema>, bas
   }
 
   // Write the file
+  const absolutePath = AbsoluteFilePathSchema.parse(validPath)
+  // A canvas document that does not parse is worse than a missing file: it
+  // would be committed here and then dropped from every canvas list, leaving
+  // bytes on disk that nothing can open. Reject it before the write.
+  await canvasService.assertWritableCanvasContent(absolutePath, args.content)
   try {
     await fs.writeFile(validPath, args.content, 'utf-8')
   } catch (error: any) {
     throw new Error(`Failed to write file: ${error.message}`)
   }
+
+  // Keep the canvas mirror in step with the file. Without this a canvas
+  // written here never gets a mirror row and never shows up in the canvas
+  // list; `syncFileWrite` ignores paths that are not canvas documents.
+  canvasService.syncFileWrite(absolutePath, new TextEncoder().encode(args.content))
 
   // Log the operation
   logger.info('File written', {

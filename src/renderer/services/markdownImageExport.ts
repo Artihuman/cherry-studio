@@ -18,9 +18,11 @@ import { loggerService } from '@logger'
 import { ipcApi } from '@renderer/ipc'
 import type { ExportableMessage } from '@renderer/types/messageExport'
 import { getImageBlobFromSource } from '@renderer/utils/image'
-import { replaceComposerTokenPromptText } from '@renderer/utils/message/composerTokens'
-import { getRenderableTextContent } from '@renderer/utils/message/find'
-import { extractOutputMetadata } from '@renderer/utils/message/toolOutput'
+import {
+  replaceComposerTokenPromptText,
+  getRenderableTextContent,
+  extractOutputMetadata
+} from '@renderer/utils/message'
 import { GENERATE_IMAGE_TOOL_NAME } from '@shared/ai/builtinTools'
 import { generateImageOutputSchema } from '@shared/ai/generateImageTool'
 import { isDeferredToolOutput } from '@shared/ai/transport'
@@ -406,7 +408,7 @@ export async function writeImageAssets(dirPath: string, pendingWrites: PendingIm
   // Root directories ('/a.md' → '/', 'C:\a.md' → 'C:\') already end in the separator.
   const assetsDir = /[\\/]$/.test(dirPath) ? `${dirPath}assets` : `${dirPath}/assets`
   try {
-    await window.api.file.mkdir(assetsDir)
+    await ipcApi.request('file.mkdir', { dirPath: assetsDir })
   } catch (error) {
     // The .md is already saved; report every image as failed so the caller
     // repairs the links instead of surfacing a whole-export error.
@@ -426,7 +428,7 @@ export async function writeImageAssets(dirPath: string, pendingWrites: PendingIm
       } else {
         const blob = await getImageBlobFromSource(ref.url)
         const bytes = new Uint8Array(await blob.arrayBuffer())
-        await window.api.file.write(`${assetsDir}/${fileName}`, bytes)
+        await ipcApi.request('file.write', { filePath: `${assetsDir}/${fileName}`, data: bytes })
       }
     } catch (error) {
       failed.push(fileName)

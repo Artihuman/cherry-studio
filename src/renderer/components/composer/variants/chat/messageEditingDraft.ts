@@ -1,12 +1,12 @@
 import { isHiddenPart } from '@renderer/components/chat/messages/blocks/messagePartLayouts'
 import i18n from '@renderer/i18n/resolver'
-import type { ComposerAttachment } from '@renderer/utils/message/composerAttachment'
 import {
+  type ComposerAttachment,
   composerFileTokenIdFromSourceId,
   createComposerFileTokenSourceId,
   getComposerFileTokenSourceId,
   readComposerFileTokenIdSuffix
-} from '@renderer/utils/message/composerFileTokenSource'
+} from '@renderer/utils/message'
 import type { KnowledgeBase } from '@shared/data/types/knowledge'
 import type { CherryMessagePart } from '@shared/data/types/message'
 import type { ComposerMessageTokenPayload } from '@shared/data/types/uiParts'

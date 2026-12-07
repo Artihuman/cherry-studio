@@ -490,7 +490,7 @@ export function ResourceSelectorShell<T extends ResourceSelectorShellItem>(props
         props.onChange(id)
       }
     },
-    [isItemType, isMulti, items, props]
+    [isItemType, isMulti, items, props.onChange]
   )
 
   const handleSelectItem = useCallback(
@@ -657,7 +657,7 @@ export function ResourceSelectorShell<T extends ResourceSelectorShellItem>(props
         props.onChange([firstId])
       }
     },
-    [isItemType, isMulti, items, props, valueIds]
+    [isItemType, isMulti, items, props.onChange, valueIds]
   )
 
   const filterContent =

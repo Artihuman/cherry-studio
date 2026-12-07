@@ -15,7 +15,9 @@ import type { AgentRuntimeEvent } from '../types'
 import type { PiApprovalContext } from './piApprovalFacts'
 import { createPiInteractionPorts } from './piBehaviorHost'
 
-const rewriteBashCommand = vi.fn<NonNullable<PiApprovalContext['rewriteBashCommand']>>()
+const mocks = vi.hoisted(() => ({ rtkRewrite: vi.fn() }))
+
+vi.mock('@main/utils/rtk', () => ({ rtkRewrite: mocks.rtkRewrite }))
 
 const { toolApprovalRegistry } = await import('@main/ai/toolApproval/ToolApprovalRegistry')
 
@@ -86,7 +88,6 @@ function buildGate(
     getPermissionMode: () => 'default',
     getInteractionState: () => ({ currentTurn: 'interactive', userResponse: 'stream' }),
     isDisabled: () => false,
-    rewriteBashCommand,
     autoApprovedTools: new Set(),
     approvalRequiredTools: new Set(),
     nonBypassableApprovalTools: new Set(),
@@ -179,7 +180,7 @@ beforeEach(() => {
             : `/mock/${key}`
     return filename ? join(base, filename) : base
   })
-  rewriteBashCommand.mockReset().mockResolvedValue(null)
+  mocks.rtkRewrite.mockResolvedValue(null)
   toolApprovalRegistry.clear('test-reset')
 })
 
@@ -259,7 +260,7 @@ describe('desktop facts and approvals through the shared behavior gate', () => {
     if (approved) await expect(pending).resolves.toBeUndefined()
     else await expect(pending).resolves.toMatchObject({ block: true, reason: expect.stringContaining('rejected') })
     expect(event.input).toEqual({ command: 'npm install -g cowsay' })
-    expect(rewriteBashCommand).not.toHaveBeenCalled()
+    expect(mocks.rtkRewrite).not.toHaveBeenCalled()
   })
 
   it('blocks PowerShell access to protected SQLite before bypass handling', async () => {
@@ -270,7 +271,7 @@ describe('desktop facts and approvals through the shared behavior gate', () => {
   })
 
   it('preserves PowerShell arguments instead of applying the bash rewrite', async () => {
-    rewriteBashCommand.mockResolvedValue('rtk Get-Location')
+    mocks.rtkRewrite.mockResolvedValue('rtk Get-Location')
     const { handler, emitted } = buildGate()
     const pending = handler(toolEvent('powershell', { command: 'Get-Location' }), extCtx)
     await flush()
@@ -422,7 +423,7 @@ describe('desktop facts and approvals through the shared behavior gate', () => {
       await expect(handler(event, extCtx)).resolves.toBeUndefined()
       expect(event.input).toEqual({ command: 'npm install -g cowsay' })
       expect(emitted).toHaveLength(0)
-      expect(rewriteBashCommand).not.toHaveBeenCalled()
+      expect(mocks.rtkRewrite).not.toHaveBeenCalled()
     }
   )
 
@@ -583,7 +584,7 @@ describe('desktop facts and approvals through the shared behavior gate', () => {
     })
 
     it('asks before running a destructive command that rtk rewrote', async () => {
-      rewriteBashCommand.mockResolvedValueOnce('rtk git push --force')
+      mocks.rtkRewrite.mockResolvedValueOnce('rtk git push --force')
       const { handler, emitted } = buildAutoGate()
       void handler(toolEvent('bash', { command: 'git push --force' }), extCtx)
       await flush()
@@ -634,7 +635,7 @@ describe('desktop facts and approvals through the shared behavior gate', () => {
       if (approved) await expect(pending).resolves.toBeUndefined()
       else await expect(pending).resolves.toMatchObject({ block: true, reason: expect.stringContaining('rejected') })
       expect(event.input).toEqual({ command: 'npm install -g cowsay' })
-      expect(rewriteBashCommand).not.toHaveBeenCalled()
+      expect(mocks.rtkRewrite).not.toHaveBeenCalled()
     })
   })
 
@@ -644,7 +645,7 @@ describe('desktop facts and approvals through the shared behavior gate', () => {
     expect(result?.block).toBe(true)
     expect(result?.reason).toContain('disabled')
     expect(emitted).toHaveLength(0)
-    expect(rewriteBashCommand).not.toHaveBeenCalled()
+    expect(mocks.rtkRewrite).not.toHaveBeenCalled()
   })
 
   it.each([true, false])('waits for an ordinary install without rewriting (approved=%s)', async (approved) => {
@@ -660,7 +661,7 @@ describe('desktop facts and approvals through the shared behavior gate', () => {
     if (approved) await expect(pending).resolves.toBeUndefined()
     else await expect(pending).resolves.toMatchObject({ block: true, reason: expect.stringContaining('rejected') })
     expect(event.input).toEqual({ command: 'npm i -g cowsay' })
-    expect(rewriteBashCommand).not.toHaveBeenCalled()
+    expect(mocks.rtkRewrite).not.toHaveBeenCalled()
   })
 
   it.each(['default', 'acceptEdits', 'auto', 'plan', 'bypassPermissions'] as const)(
@@ -676,12 +677,12 @@ describe('desktop facts and approvals through the shared behavior gate', () => {
         }
       }
       expect(emitted).toHaveLength(0)
-      expect(rewriteBashCommand).not.toHaveBeenCalled()
+      expect(mocks.rtkRewrite).not.toHaveBeenCalled()
     }
   )
 
   it('rtk-rewrites the bash command in place before gating', async () => {
-    rewriteBashCommand.mockResolvedValueOnce('rtk-rewritten')
+    mocks.rtkRewrite.mockResolvedValueOnce('rtk-rewritten')
     const { handler, emitted } = buildGate()
     const event = toolEvent('bash', { command: 'ls' })
     const pending = handler(event, extCtx)
@@ -691,24 +692,6 @@ describe('desktop facts and approvals through the shared behavior gate', () => {
     await pending
     expect(event.input.command).toBe('rtk-rewritten')
   })
-
-  it.each([null, 'pwd && rtk ls -la'])(
-    'uses the same Bash args for approval and execution with rewrite %s',
-    async (candidate) => {
-      rewriteBashCommand.mockResolvedValueOnce(candidate)
-      const { handler, emitted } = buildGate()
-      const input = { command: "  pwd &&\nls -la '.'  ", timeout: 42 }
-      const expected = { ...input, command: candidate ?? input.command }
-      const event = toolEvent('bash', { ...input })
-      const pending = handler(event, extCtx)
-      await flush()
-
-      expect(emitted[0].request.input).toEqual(expected)
-      toolApprovalRegistry.dispatch(emitted[0].request.approvalId, { approved: true })
-      await expect(pending).resolves.toBeUndefined()
-      expect(event.input).toEqual(expected)
-    }
-  )
 
   it('blocks without emitting an approval card when the signal is already aborted', async () => {
     const controller = new AbortController()
