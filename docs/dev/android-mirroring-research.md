@@ -158,3 +158,37 @@ media-codec           # codec 元信息
 E2E 脚本 `E:\Develop\Android\temp\e2e\video-e2e.mjs`，14 项断言全过，截图 `video-mode.png` 里右列面板显示的是真机画面。canvas 是 WebGL 上下文，故验证用元素截图哈希（6 次采样 6 个不同哈希）而不是 `getImageData`。
 
 已知边界：WASM 软解在 720p/50fps 下 CPU 占用尚可，但没有跑过长时（>10 分钟）稳定性；输入通道仍走 `adb shell input`（60 ms），scrcpy control socket（0.39 ms）尚未接。
+
+## 11. 输入通道切到 scrcpy control socket
+
+画面接通后，剩下最贵的一环是输入：点击/滑动/按键全部走 `adb shell input`，每次要 fork 一个 `app_process`（实测 p50 46–60 ms），而且和截图轮询抢同一个设备互斥锁——在 snapshot 回落状态下一次 tap 能排队到 300 ms 以上。
+
+### 实现
+
+- `ScrcpyVideoSession` 打开 `control: true`，`client.controller` 换成结构化的 `ControlWriter`（不直接依赖 `@yume-chan/scrcpy` 的类型，它只是传递依赖）。
+- 坐标换算：渲染端给的是**设备像素**，server 要的是**编码帧坐标**，所以 `pointerX = x * videoWidth / deviceWidth`。设备尺寸来自种子帧那张 PNG 的真实尺寸（`captureScreenFrame()` 的 `deviceWidth/deviceHeight`），经 `setDeviceSize()` 注入；control 通道、设备尺寸、首帧尺寸三者齐备，`hasControl` 才为 true。
+- `tap` = down + up 背靠背（和官方客户端一致，**不要**为了"按稳"插 60 ms hold，否则单次 tap 立刻回到 60 ms 量级）；`longPress` 才 sleep；`swipe` = down + N 段 move（`steps = clamp(round(duration/16), 2, 48)`）+ up；`key` = injectKeyCode down+up；`text` = injectText。
+- 服务层 `sendTapDirect / sendLongPressDirect / sendSwipeDirect / sendTextDirect / sendKeyDirect` 先试 fast path，**不取设备互斥锁**——手势不再排在 340 ms 的 screencap 后面；`ScrcpyVideoSession` 返回 `false`（无 controller、尺寸未知、写入抛错）时原样回落到 `adb shell input`，行为与之前完全一致。
+
+### 本轮踩到的坑
+
+1. **`visibility: hidden` 会把交互一起吞掉**。视频模式下原先把 `<img>` 设成 `invisible` 让位给 canvas，结果 img 不再接收 pointer/wheel/keyboard 事件（画面能看不能点）。改成 `opacity-0`：视觉上让位，命中测试照常。E2E 里"用面板真实点击打开设置"这条断言就是为了盯这个回归。
+2. **text 注入在中国区拼音输入法下只会进组合串**。`injectText('battery')` 确实到达设备，但 Gboard 拼音把它当成编码，落在候选/组合条而不是输入框正文（截图 `control-text-after.png` 里能直接看到 `battery | batter | 把 | 吧`）。这不是实现缺陷，是 scrcpy 文本注入与中文 IME 的固有交互；要验证"文本到了设备"，看 IME 组合条或换英文布局，别盯着 EditText 的 `text` 属性。
+3. **`uiautomator dump` 在界面动画/输入法弹出时会失败**，而且失败时 `/sdcard/ui.xml` 还是上一份，看起来像"两次 dump 一模一样"。脚本里改成先 `rm -f` 再 dump，失败重试。
+
+### 实测（同一台 AVD，1080×2400，Android 15）
+
+| 指标 | 数值 |
+| --- | --- |
+| `android.send_tap` 端到端 p50（IPC + 注入） | **2 ms**（10 次，1–3 ms） |
+| 纯 IPC 往返基线（no-op 路由） | 1 ms |
+| 主进程侧注入耗时 | ≈ 1 ms |
+| 同手势 `adb shell input tap`（脚本内测量） | 46–56 ms |
+| 面板真实点击（鼠标 down/up）打开"设置" | 通过，前台包变为设置 |
+| `send_swipe` 从顶部下拉 | 通过，`mCurrentFocus` 变成 `NotificationShade` |
+| `send_key BACK` | 2 ms，前台窗口从 SearchActivity 回到 Settings |
+| 注入输入期间视频 | 帧数持续增长（6 → 440），未被 control 通道影响 |
+
+E2E 脚本 `E:\Develop\Android\temp\e2e\control-e2e.mjs`，16 项断言全过；证据截图 `control-mode.png`、`control-text-before/after.png`。
+
+已知边界：`injectText` 的非 ASCII 文本在拼音 IME 下同样只进组合串（与 adb `input text` 一致）；长按时长上限 1500 ms（渲染端已截断）；输入 fast path 依赖 seed 帧成功，若首次截图失败则该会话的输入全部走 adb（可用性优先，不会卡住）。

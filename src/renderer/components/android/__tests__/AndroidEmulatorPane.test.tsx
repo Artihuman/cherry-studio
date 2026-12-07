@@ -180,7 +180,10 @@ describe('AndroidEmulatorPane', () => {
       })
     })
     expect(canvas.className).not.toContain('hidden')
-    await waitFor(() => expect(screenImg.className).toContain('invisible'))
+    // The still image stays hit-testable in video mode: it owns pointer, wheel and key handlers.
+    await waitFor(() => expect(screenImg.className).toContain('opacity-0'))
+    expect(screenImg.className).not.toContain('invisible')
+    expect(screenImg.className).not.toContain('pointer-events-none')
 
     act(() => {
       ipcListeners.get('android.stream_mode')?.({
@@ -191,7 +194,7 @@ describe('AndroidEmulatorPane', () => {
       })
     })
     await waitFor(() => expect(canvas.className).toContain('hidden'))
-    expect(screenImg.className).not.toContain('invisible')
+    expect(screenImg.className).not.toContain('opacity-0')
   })
 
   it('installs dropped APK files and manages installed apps in drawer', async () => {

@@ -160,6 +160,8 @@ interface StreamSession {
   /** `starting` until the scrcpy transport either comes up (`video`) or gives up (`snapshot`). */
   mode: 'starting' | 'video' | 'snapshot'
   video?: ScrcpyVideoSession
+  /** Device pixels, learned from the seed capture; input needs it to rescale coordinates. */
+  deviceSize?: { width: number; height: number }
 }
 
 export interface AndroidObserveResult {
@@ -1192,6 +1194,8 @@ export class AndroidEmulatorService extends BaseService {
   }
 
   async sendTapDirect(deviceId: string, x: number, y: number, signal?: AbortSignal): Promise<void> {
+    const video = this.controlSession(deviceId)
+    if (video && (await video.tap(x, y))) return
     const adbPath = await this.requireAdbPath(signal)
     await this.getMutex(deviceId).runExclusive(() => sendTap(adbPath, deviceId, x, y, signal))
   }
@@ -1203,6 +1207,8 @@ export class AndroidEmulatorService extends BaseService {
     durationMs?: number,
     signal?: AbortSignal
   ): Promise<void> {
+    const video = this.controlSession(deviceId)
+    if (video && (await video.longPress(x, y, durationMs))) return
     const adbPath = await this.requireAdbPath(signal)
     await this.getMutex(deviceId).runExclusive(() => sendLongPress(adbPath, deviceId, x, y, durationMs, signal))
   }
@@ -1216,6 +1222,8 @@ export class AndroidEmulatorService extends BaseService {
     durationMs?: number,
     signal?: AbortSignal
   ): Promise<void> {
+    const video = this.controlSession(deviceId)
+    if (video && (await video.swipe(fromX, fromY, toX, toY, durationMs))) return
     const adbPath = await this.requireAdbPath(signal)
     await this.getMutex(deviceId).runExclusive(() =>
       sendSwipe(adbPath, deviceId, fromX, fromY, toX, toY, durationMs, signal)
@@ -1223,13 +1231,27 @@ export class AndroidEmulatorService extends BaseService {
   }
 
   async sendTextDirect(deviceId: string, text: string, signal?: AbortSignal): Promise<void> {
+    const video = this.controlSession(deviceId)
+    if (video && (await video.text(text))) return
     const adbPath = await this.requireAdbPath(signal)
     await this.getMutex(deviceId).runExclusive(() => sendText(adbPath, deviceId, text, signal))
   }
 
   async sendKeyDirect(deviceId: string, key: AndroidKeyCode, signal?: AbortSignal): Promise<void> {
+    const video = this.controlSession(deviceId)
+    if (video && (await video.key(key))) return
     const adbPath = await this.requireAdbPath(signal)
     await this.getMutex(deviceId).runExclusive(() => sendKeyEvent(adbPath, deviceId, key, signal))
+  }
+
+  /**
+   * The live scrcpy session when it can carry input. Everything it handles skips the per-device
+   * mutex: a gesture no longer waits behind a 340 ms screencap round trip.
+   */
+  private controlSession(deviceId: string): ScrcpyVideoSession | null {
+    const session = this.streams.get(deviceId)
+    if (!session || session.mode !== 'video' || !session.video?.hasControl) return null
+    return session.video
   }
 
   private async executeMacroSteps(
@@ -1490,6 +1512,9 @@ export class AndroidEmulatorService extends BaseService {
       }
       session.mode = 'video'
       session.video = video
+      if (session.deviceSize) {
+        video.setDeviceSize(session.deviceSize.width, session.deviceSize.height)
+      }
       video.on({
         onPacket: (packet) => {
           if (this.destroyed || session.stopped || session.viewers.size === 0) return
@@ -1518,6 +1543,14 @@ export class AndroidEmulatorService extends BaseService {
         width: video.size.width,
         height: video.size.height
       })
+      logger.info('Android scrcpy stream started', {
+        deviceId: session.deviceId,
+        width: video.size.width,
+        height: video.size.height,
+        controlSocket: video.controlSocket,
+        controlReady: video.hasControl,
+        deviceSize: session.deviceSize ?? null
+      })
     } catch (error) {
       logger.info('Android scrcpy stream unavailable, using snapshot polling', {
         deviceId: session.deviceId,
@@ -1529,9 +1562,23 @@ export class AndroidEmulatorService extends BaseService {
 
   private async broadcastSeedFrame(session: StreamSession): Promise<void> {
     try {
-      const frame = await this.captureScreenshotDirect(session.deviceId, undefined, 'jpeg')
+      const adbPath = await this.requireAdbPath()
+      // Raw capture (not `captureScreenshotDirect`) because the device pixel size comes with it
+      // and the control fast path needs it to rescale pointer coordinates.
+      const raw = await this.getMutex(session.deviceId).runExclusive(() =>
+        captureScreenFrame(adbPath, session.deviceId, { maxWidth: STREAM_MAX_WIDTH, format: 'jpeg' })
+      )
+      session.deviceSize = { width: raw.deviceWidth, height: raw.deviceHeight }
+      session.video?.setDeviceSize(raw.deviceWidth, raw.deviceHeight)
       if (this.destroyed || session.stopped || session.viewers.size === 0) return
-      application.get('IpcApiService').broadcast('android.frame', frame)
+      application.get('IpcApiService').broadcast('android.frame', {
+        deviceId: session.deviceId,
+        mimeType: raw.mimeType,
+        dataBase64: raw.dataBase64,
+        width: raw.width,
+        height: raw.height,
+        capturedAt: raw.capturedAt
+      })
     } catch (error) {
       logger.debug('Android seed frame capture failed', { deviceId: session.deviceId, error })
     }

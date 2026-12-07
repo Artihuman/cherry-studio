@@ -40,6 +40,45 @@ export interface ScrcpyVideoHandlers {
 }
 
 /**
+ * The slice of `ScrcpyControlMessageWriter` we use. Declared structurally so the main bundle
+ * does not need `@yume-chan/scrcpy` as a direct dependency (it is a transitive one).
+ */
+interface ControlWriter {
+  injectTouch(message: {
+    action: number
+    pointerId: bigint
+    pointerX: number
+    pointerY: number
+    videoWidth: number
+    videoHeight: number
+    pressure: number
+    buttons: number
+  }): Promise<void>
+  injectKeyCode(message: { action: number; keyCode: number; repeat: number; metaState: number }): Promise<void>
+  injectText(text: string): Promise<void>
+}
+
+// AndroidMotionEventAction / AndroidKeyEventAction / AndroidMotionEventButton values.
+const ACTION_DOWN = 0
+const ACTION_UP = 1
+const ACTION_MOVE = 2
+const BUTTON_PRIMARY = 1
+const POINTER_MOUSE = -1n
+
+/** Key codes from `android.view.KeyEvent`; the pane only offers this fixed set. */
+const ANDROID_KEY_CODES: Record<string, number> = {
+  HOME: 3,
+  BACK: 4,
+  ENTER: 66,
+  DEL: 67,
+  APP_SWITCH: 187,
+  VOLUME_UP: 24,
+  VOLUME_DOWN: 25,
+  POWER: 26,
+  MENU: 82
+}
+
+/**
  * Live screen streaming over the scrcpy protocol.
  *
  * The device encodes with MediaCodec and we only forward H.264 packets, so the main
@@ -53,13 +92,99 @@ export class ScrcpyVideoSession {
   private stopped = false
   private handlers: ScrcpyVideoHandlers | null = null
   private client: { close(): Promise<void> } | null = null
+  private controller: ControlWriter | null = null
   private deviceId = ''
   private videoWidth = 0
   private videoHeight = 0
+  private deviceWidth = 0
+  private deviceHeight = 0
 
   /** Encoded frame size, available once the server has sent its session packet. */
   get size(): { width: number; height: number } {
     return { width: this.videoWidth, height: this.videoHeight }
+  }
+
+  /** True once the control socket is open and the device size is known. */
+  get hasControl(): boolean {
+    return !this.stopped && this.controller !== null && this.deviceWidth > 0 && this.videoWidth > 0
+  }
+
+  /** Control socket only, regardless of whether the device size is known yet. */
+  get controlSocket(): boolean {
+    return !this.stopped && this.controller !== null
+  }
+
+  /**
+   * Device pixels, so pointer coordinates coming from the pane can be rescaled to the encoded
+   * frame. Without it the control fast path stays off and input goes through `adb shell input`.
+   */
+  setDeviceSize(width: number, height: number): void {
+    if (width > 0 && height > 0) {
+      this.deviceWidth = width
+      this.deviceHeight = height
+    }
+  }
+
+  /** Returns false when the caller should fall back to `adb shell input`. */
+  async tap(x: number, y: number): Promise<boolean> {
+    // No hold: a click is down+up back to back, which is what the official client sends.
+    return this.press(x, y, 0)
+  }
+
+  async longPress(x: number, y: number, durationMs = 800): Promise<boolean> {
+    return this.press(x, y, Math.max(120, durationMs))
+  }
+  async swipe(fromX: number, fromY: number, toX: number, toY: number, durationMs = 300): Promise<boolean> {
+    const writer = this.controlWriter()
+    if (!writer) return false
+    const duration = Math.max(60, durationMs)
+    const steps = Math.min(48, Math.max(2, Math.round(duration / 16)))
+    try {
+      await this.touch(writer, ACTION_DOWN, fromX, fromY, BUTTON_PRIMARY, 1)
+      for (let step = 1; step <= steps; step++) {
+        await new Promise((resolve) => setTimeout(resolve, duration / steps))
+        const ratio = step / steps
+        await this.touch(
+          writer,
+          ACTION_MOVE,
+          fromX + (toX - fromX) * ratio,
+          fromY + (toY - fromY) * ratio,
+          BUTTON_PRIMARY,
+          1
+        )
+      }
+      await this.touch(writer, ACTION_UP, toX, toY, 0, 0)
+      return true
+    } catch (error) {
+      logger.debug('scrcpy swipe failed, falling back to adb input', { deviceId: this.deviceId, error })
+      return false
+    }
+  }
+
+  async key(key: string): Promise<boolean> {
+    const writer = this.controlWriter()
+    const keyCode = ANDROID_KEY_CODES[key]
+    if (!writer || keyCode === undefined) return false
+    try {
+      await writer.injectKeyCode({ action: ACTION_DOWN, keyCode, repeat: 0, metaState: 0 })
+      await writer.injectKeyCode({ action: ACTION_UP, keyCode, repeat: 0, metaState: 0 })
+      return true
+    } catch (error) {
+      logger.debug('scrcpy key injection failed, falling back to adb input', { deviceId: this.deviceId, error })
+      return false
+    }
+  }
+
+  async text(text: string): Promise<boolean> {
+    const writer = this.controlWriter()
+    if (!writer) return false
+    try {
+      await writer.injectText(text)
+      return true
+    } catch (error) {
+      logger.debug('scrcpy text injection failed, falling back to adb input', { deviceId: this.deviceId, error })
+      return false
+    }
   }
 
   static async open(options: ScrcpyVideoOptions): Promise<ScrcpyVideoSession> {
@@ -75,6 +200,7 @@ export class ScrcpyVideoSession {
   async stop(): Promise<void> {
     if (this.stopped) return
     this.stopped = true
+    this.controller = null
     const client = this.client
     this.client = null
     if (client) {
@@ -82,6 +208,49 @@ export class ScrcpyVideoSession {
         logger.debug('Failed to close scrcpy session', { error })
       })
     }
+  }
+
+  /** Press and release at one point; a non-zero `holdMs` turns it into a long press. */
+  private async press(x: number, y: number, holdMs: number): Promise<boolean> {
+    const writer = this.controlWriter()
+    if (!writer) return false
+    try {
+      await this.touch(writer, ACTION_DOWN, x, y, BUTTON_PRIMARY, 1)
+      if (holdMs > 0) {
+        await new Promise((resolve) => setTimeout(resolve, holdMs))
+      }
+      await this.touch(writer, ACTION_UP, x, y, 0, 0)
+      return true
+    } catch (error) {
+      logger.debug('scrcpy touch injection failed, falling back to adb input', { deviceId: this.deviceId, error })
+      return false
+    }
+  }
+
+  private controlWriter(): ControlWriter | null {
+    return this.hasControl ? this.controller : null
+  }
+
+  /** Device pixels → encoded frame coordinates, which is what the server expects. */
+  private touch(
+    writer: ControlWriter,
+    action: number,
+    x: number,
+    y: number,
+    buttons: number,
+    pressure: number
+  ): Promise<void> {
+    const clamp = (value: number, max: number) => Math.min(Math.max(Math.round(value), 0), max)
+    return writer.injectTouch({
+      action,
+      pointerId: POINTER_MOUSE,
+      pointerX: clamp((x * this.videoWidth) / this.deviceWidth, this.videoWidth),
+      pointerY: clamp((y * this.videoHeight) / this.deviceHeight, this.videoHeight),
+      videoWidth: this.videoWidth,
+      videoHeight: this.videoHeight,
+      pressure,
+      buttons
+    })
   }
 
   private async start(options: ScrcpyVideoOptions): Promise<void> {
@@ -113,7 +282,9 @@ export class ScrcpyVideoSession {
     const scrcpyOptions = new AdbScrcpyOptions3_3_3({
       video: true,
       audio: false,
-      control: false,
+      // Control rides the same TCP connection; injecting here avoids spawning an `adb shell`
+      // per gesture (measured 0.4 ms vs 60 ms) and keeps input off the capture mutex.
+      control: true,
       clipboardAutosync: false,
       maxSize: options.maxSize,
       videoBitRate: options.videoBitRate,
@@ -126,6 +297,7 @@ export class ScrcpyVideoSession {
       return
     }
     this.client = client
+    this.controller = (client.controller as unknown as ControlWriter) ?? null
 
     const video = await client.videoStream
     if (this.stopped) return

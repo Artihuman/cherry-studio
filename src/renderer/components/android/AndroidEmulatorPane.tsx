@@ -868,7 +868,11 @@ export function AndroidEmulatorPane({ active, toolbarActions }: AndroidEmulatorP
               ref={surfaceRef}
               className={`cursor-crosshair select-none rounded-lg border border-border bg-card object-contain shadow-sm outline-none focus-visible:ring-2 focus-visible:ring-primary/60 ${
                 screenSizePx || scaleMode === 'fill' || !frame ? 'h-full w-full' : 'max-h-full max-w-full'
-              } ${video.mode === 'video' ? 'invisible' : ''}`}
+              } ${
+                // Faded out, never `invisible`: `visibility:hidden` would also swallow the pointer,
+                // wheel and keyboard events this element is the only handler for.
+                video.mode === 'video' ? 'opacity-0' : ''
+              }`}
             />
             {/*
               The live H.264 surface. It overlays the still image so layout, pointer mapping

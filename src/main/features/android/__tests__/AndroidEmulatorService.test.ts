@@ -465,10 +465,17 @@ describe('AndroidEmulatorService & IPC contract', () => {
       return {
         session: {
           size: { width: 720, height: 1600 },
+          hasControl: true,
           on: vi.fn((next: typeof handlers) => {
             handlers = next
           }),
           stop: vi.fn(async () => undefined),
+          setDeviceSize: vi.fn(),
+          tap: vi.fn(async () => true),
+          longPress: vi.fn(async () => true),
+          swipe: vi.fn(async () => true),
+          text: vi.fn(async () => true),
+          key: vi.fn(async () => true),
           emitPacket: () => handlers?.onPacket(packet),
           fail: (error: Error) => handlers?.onFailure(error)
         }
@@ -533,6 +540,89 @@ describe('AndroidEmulatorService & IPC contract', () => {
       )
       expect(session.stop).toHaveBeenCalled()
 
+      service.stopStream('viewer-1')
+    })
+  })
+
+  describe('scrcpy control fast path', () => {
+    function fakeControlSession() {
+      let handlers: { onPacket: (value: unknown) => void; onFailure: (error: Error) => void } | null = null
+      return {
+        size: { width: 720, height: 1600 },
+        hasControl: true,
+        on: vi.fn((next: typeof handlers) => {
+          handlers = next
+        }),
+        stop: vi.fn(async () => undefined),
+        setDeviceSize: vi.fn(),
+        tap: vi.fn(async () => true),
+        longPress: vi.fn(async () => true),
+        swipe: vi.fn(async () => true),
+        text: vi.fn(async () => true),
+        key: vi.fn(async () => true)
+      }
+    }
+
+    async function startVideoSession() {
+      const session = fakeControlSession()
+      mocks.openScrcpy.mockResolvedValue(session)
+      service.startStream('emulator-5554', 'viewer-1')
+      await vi.waitFor(() =>
+        expect(mocks.broadcast).toHaveBeenCalledWith(
+          'android.stream_mode',
+          expect.objectContaining({ mode: 'video' })
+        )
+      )
+      return session
+    }
+
+    it('injects taps over the control socket instead of shelling out to adb', async () => {
+      const session = await startVideoSession()
+      mocks.execBinaryText.mockClear()
+
+      await service.sendTapDirect('emulator-5554', 540, 1200)
+
+      expect(session.tap).toHaveBeenCalledWith(540, 1200)
+      expect(mocks.sendTap).not.toHaveBeenCalled()
+      expect(mocks.execBinaryText).not.toHaveBeenCalled()
+      service.stopStream('viewer-1')
+    })
+
+    it('falls back to adb input when the control socket refuses the gesture', async () => {
+      const session = await startVideoSession()
+      session.tap.mockResolvedValue(false)
+
+      await service.sendTapDirect('emulator-5554', 540, 1200)
+
+      expect(mocks.sendTap).toHaveBeenCalledWith(
+        '/sdk/platform-tools/adb',
+        'emulator-5554',
+        540,
+        1200,
+        undefined
+      )
+      service.stopStream('viewer-1')
+    })
+
+    it('sends swipes, text and key events over the control socket', async () => {
+      const session = await startVideoSession()
+      mocks.execBinaryText.mockClear()
+
+      await service.sendSwipeDirect('emulator-5554', 100, 200, 100, 900, 300)
+      await service.sendTextDirect('emulator-5554', 'hi there')
+      await service.sendKeyDirect('emulator-5554', 'BACK')
+
+      expect(session.swipe).toHaveBeenCalledWith(100, 200, 100, 900, 300)
+      expect(session.text).toHaveBeenCalledWith('hi there')
+      expect(session.key).toHaveBeenCalledWith('BACK')
+      expect(mocks.execBinaryText).not.toHaveBeenCalled()
+      service.stopStream('viewer-1')
+    })
+
+    it('hands the captured device size to the session so pointer coordinates can be rescaled', async () => {
+      const session = await startVideoSession()
+
+      await vi.waitFor(() => expect(session.setDeviceSize).toHaveBeenCalledWith(1080, 2400))
       service.stopStream('viewer-1')
     })
   })
