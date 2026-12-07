@@ -46,6 +46,9 @@ stats.html
 resources/binaries/
 scripts/linux-native/prebuilt/
 
+# Local electron-builder output (portable zips, win-unpacked)
+realesed/
+
 # ENV
 .env
 .env.*
