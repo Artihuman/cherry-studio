@@ -325,6 +325,64 @@ describe('AndroidEmulatorService & IPC contract', () => {
     }
   })
 
+  it('reports bootCompleted only after the guest sets sys.boot_completed', async () => {
+    vi.useFakeTimers()
+    try {
+      let listedOnce = false
+      mocks.execBinaryText.mockImplementation(async (_binary: string, args: readonly string[]) => {
+        if (args[0] === '-list-avds') return { stdout: 'Pixel_Ready\n', stderr: '' }
+        if (args[0] === 'devices') {
+          const listed = listedOnce
+            ? 'List of devices attached\nemulator-5554\tdevice transport_id:1'
+            : 'List of devices attached\n'
+          listedOnce = true
+          return { stdout: listed, stderr: '' }
+        }
+        if (args.includes('sys.boot_completed')) return { stdout: '1\n', stderr: '' }
+        return { stdout: '', stderr: '' }
+      })
+
+      const started = service.startAvd('Pixel_Ready')
+      await vi.advanceTimersByTimeAsync(3_000)
+      await expect(started).resolves.toEqual({ deviceId: 'emulator-5554', started: true, bootCompleted: true })
+    } finally {
+      vi.clearAllTimers()
+      vi.useRealTimers()
+    }
+  })
+
+  it('keeps watching in the background when the device is online but not booted', async () => {
+    vi.useFakeTimers()
+    try {
+      let booted = false
+      let listedOnce = false
+      mocks.execBinaryText.mockImplementation(async (_binary: string, args: readonly string[]) => {
+        if (args[0] === '-list-avds') return { stdout: 'Pixel_Late\n', stderr: '' }
+        if (args[0] === 'devices') {
+          const listed = listedOnce
+            ? 'List of devices attached\nemulator-5554\tdevice transport_id:1'
+            : 'List of devices attached\n'
+          listedOnce = true
+          return { stdout: listed, stderr: '' }
+        }
+        if (args.includes('sys.boot_completed')) return { stdout: booted ? '1\n' : '0\n', stderr: '' }
+        return { stdout: '', stderr: '' }
+      })
+
+      const started = service.startAvd('Pixel_Late')
+      await vi.advanceTimersByTimeAsync(70_000)
+      await expect(started).resolves.toEqual({ deviceId: 'emulator-5554', started: true, pendingBoot: true })
+
+      const broadcastsBefore = mocks.broadcast.mock.calls.length
+      booted = true
+      await vi.advanceTimersByTimeAsync(4_000)
+      expect(mocks.broadcast.mock.calls.length).toBeGreaterThan(broadcastsBefore)
+    } finally {
+      vi.clearAllTimers()
+      vi.useRealTimers()
+    }
+  })
+
   it('detaches the abort listener after a macro wait step finishes', async () => {
     const removeSpy = vi.spyOn(AbortSignal.prototype, 'removeEventListener')
     try {

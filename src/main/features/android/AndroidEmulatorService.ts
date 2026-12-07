@@ -93,6 +93,11 @@ const AVD_BOOT_WAIT_MS = 20_000
 // How long the background watcher keeps polling after that, and its poll interval.
 const AVD_BOOT_WATCH_MS = 180_000
 const AVD_BOOT_POLL_MS = 3_000
+// adb reports the device as "device" long before the guest finishes booting; screenshots taken
+// in that window are blank. startAvd waits for `sys.boot_completed` for this long, then hands
+// over to the background watcher.
+const AVD_BOOT_COMPLETE_WAIT_MS = 45_000
+const AVD_BOOT_COMPLETE_POLL_MS = 2_000
 // Consecutive frame capture failures before a live stream gives up on a device.
 const MAX_STREAM_FAILURES = 20
 
@@ -557,7 +562,7 @@ export class AndroidEmulatorService extends BaseService {
     name: string,
     optionsOrHeadless: boolean | AndroidAvdLaunchOptions = false,
     signal?: AbortSignal
-  ): Promise<{ deviceId?: string; started: boolean; pendingBoot?: boolean }> {
+  ): Promise<{ deviceId?: string; started: boolean; pendingBoot?: boolean; bootCompleted?: boolean }> {
     const trimmed = name.trim()
     if (!trimmed) throw new Error('AVD name is required')
     const launchOptions: AndroidAvdLaunchOptions =
@@ -572,7 +577,10 @@ export class AndroidEmulatorService extends BaseService {
       throw new Error(`AVD "${trimmed}" was not found`)
     }
     if (existing.runningDeviceId && !launchOptions.readOnly && launchOptions.port === undefined) {
-      return { deviceId: existing.runningDeviceId, started: true }
+      // Nothing to launch, but the renderer still needs the (possibly stale) device list refreshed.
+      await this.broadcastDevicesChanged().catch(() => undefined)
+      const bootCompleted = await this.isDeviceBooted(existing.runningDeviceId, signal)
+      return { deviceId: existing.runningDeviceId, started: true, bootCompleted }
     }
 
     const args = buildEmulatorLaunchArgs(trimmed, launchOptions)
@@ -584,9 +592,16 @@ export class AndroidEmulatorService extends BaseService {
 
     const knownIds = new Set(devices.map((d) => d.id))
     const deviceId = await this.waitForAvdDevice(trimmed, knownIds, AVD_BOOT_WAIT_MS, signal)
-    await this.broadcastDevicesChanged().catch(() => undefined)
     if (deviceId) {
-      return { deviceId, started: true }
+      // adb lists the device as soon as the guest kernel is up; the launcher is still minutes
+      // away. Wait for the boot flag so callers do not screenshot a blank screen.
+      const bootCompleted = await this.waitForDeviceBoot(deviceId, AVD_BOOT_COMPLETE_WAIT_MS, signal)
+      await this.broadcastDevicesChanged().catch(() => undefined)
+      if (bootCompleted) {
+        return { deviceId, started: true, bootCompleted: true }
+      }
+      this.watchAvdBoot(trimmed, knownIds, deviceId)
+      return { deviceId, started: true, pendingBoot: true }
     }
 
     // The process is running but the guest has not finished booting yet. Keep watching in
@@ -618,7 +633,30 @@ export class AndroidEmulatorService extends BaseService {
     return device?.id ?? null
   }
 
-  private watchAvdBoot(avdName: string, knownIds: ReadonlySet<string>): void {
+  private async isDeviceBooted(deviceId: string, signal?: AbortSignal): Promise<boolean> {
+    try {
+      const adbPath = await this.requireAdbPath(signal)
+      const { stdout } = await execBinaryText(
+        adbPath,
+        ['-s', deviceId, 'shell', 'getprop', 'sys.boot_completed'],
+        { timeoutMs: 5_000, signal }
+      )
+      return stdout.trim() === '1'
+    } catch {
+      return false
+    }
+  }
+
+  private async waitForDeviceBoot(deviceId: string, timeoutMs: number, signal?: AbortSignal): Promise<boolean> {
+    const deadline = Date.now() + timeoutMs
+    while (Date.now() < deadline && !signal?.aborted) {
+      if (await this.isDeviceBooted(deviceId, signal)) return true
+      await new Promise((resolve) => setTimeout(resolve, AVD_BOOT_COMPLETE_POLL_MS))
+    }
+    return false
+  }
+
+  private watchAvdBoot(avdName: string, knownIds: ReadonlySet<string>, deviceId?: string): void {
     if (this.destroyed) return
     const previous = this.bootWatchers.get(avdName)
     if (previous) clearTimeout(previous)
@@ -628,10 +666,21 @@ export class AndroidEmulatorService extends BaseService {
       this.bootWatchers.delete(avdName)
       if (this.destroyed) return
       const next = await this.listDevicesAndAvds().catch(() => null)
+      const attached = next?.devices ?? []
       const matchedAvd = next?.avds.find((a) => a.name === avdName && a.runningDeviceId)
-      const online = matchedAvd?.runningDeviceId ?? this.findNewEmulator(next?.devices ?? [], knownIds)
+      const online =
+        matchedAvd?.runningDeviceId ??
+        this.findNewEmulator(attached, knownIds) ??
+        (deviceId && attached.some((d) => d.id === deviceId && d.state === 'device') ? deviceId : null)
       if (online) {
+        const bootCompleted = await this.isDeviceBooted(online)
         await this.broadcastDevicesChanged().catch(() => undefined)
+        if (bootCompleted) return
+        if (Date.now() >= deadline) {
+          logger.warn('AVD stayed online but never reported boot_completed', { avdName, deviceId: online })
+          return
+        }
+        this.scheduleBootWatch(avdName, tick)
         return
       }
       if (Date.now() >= deadline) {
