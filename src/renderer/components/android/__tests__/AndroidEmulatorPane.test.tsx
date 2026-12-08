@@ -371,7 +371,7 @@ describe('AndroidEmulatorPane', () => {
       ]
     })
 
-    await user.click(screen.getByRole('tab', { name: 'Media & Files' }))
+    await user.click(screen.getByRole('radio', { name: 'Media & Files' }))
     await user.click(screen.getByRole('button', { name: 'Save PNG' }))
     expect(ipcApi.request).toHaveBeenCalledWith('android.save_screenshot', { deviceId: 'emulator-5554' })
 

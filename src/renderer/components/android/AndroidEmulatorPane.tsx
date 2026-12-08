@@ -65,6 +65,8 @@ import { type AndroidKeymapProfile, type AndroidMacro, DEFAULT_KEYMAP_PRESETS } 
 import type { AndroidAvdCameraMode, AndroidAvdGpuMode } from '@shared/ipc/schemas/android'
 
 import { AndroidAppsDrawer } from './AndroidAppsDrawer'
+
+import './android-pane.css'
 import { AndroidGamingOverlay } from './AndroidGamingOverlay'
 import { AndroidStorePanel } from './AndroidStorePanel'
 import { AndroidToolboxDrawer } from './AndroidToolboxDrawer'
@@ -594,9 +596,9 @@ export function AndroidEmulatorPane({ active, toolbarActions }: AndroidEmulatorP
         : null
 
   return (
-    <div data-ui="android-emulator.pane" className="flex h-full min-h-0 flex-col bg-background">
+    <div data-ui="android-emulator.pane" className="android-pane flex h-full min-h-0 flex-col bg-background">
       {/* Top Toolbar */}
-      <div className="flex shrink-0 items-center gap-1.5 border-border-subtle border-b bg-card px-2.5 py-1.5">
+      <div className="android-bar flex shrink-0 items-center gap-1.5 border-border-subtle border-b px-2.5 py-1.5">
         <Smartphone className="size-4 shrink-0 text-muted-foreground" />
         <div className="min-w-0 flex-1">
           <Select value={selectedDeviceId} onValueChange={setSelectedDeviceId} disabled={devices.length === 0}>
@@ -1186,7 +1188,7 @@ export function AndroidEmulatorPane({ active, toolbarActions }: AndroidEmulatorP
 
       {/* Text Input & Hardware Controls */}
       {online && (
-        <div className="shrink-0 space-y-1.5 border-border-subtle border-t bg-card px-2.5 py-2">
+        <div className="android-bar android-bar--bottom shrink-0 space-y-1.5 border-border-subtle border-t px-2.5 py-2">
           <div className="flex items-center gap-1.5">
             <Input
               value={textDraft}
@@ -1339,13 +1341,13 @@ export function AndroidEmulatorPane({ active, toolbarActions }: AndroidEmulatorP
       )}
 
       {storeOpen && online && selectedDevice && (
-        <div className="flex h-64 shrink-0 flex-col rounded-t-xl border-border-subtle border-t bg-card">
+        <div className="android-sheet android-sheet-in flex h-64 shrink-0 flex-col border-border-subtle border-t">
           <AndroidStorePanel deviceId={selectedDevice.id} busy={busy} />
         </div>
       )}
 
       {tunnelOpen && online && (
-        <div className="flex shrink-0 flex-col rounded-t-xl border-border-subtle border-t bg-card">
+        <div className="android-sheet android-sheet-in flex shrink-0 flex-col border-border-subtle border-t">
           <AndroidTunnelPanel busy={busy} />
         </div>
       )}

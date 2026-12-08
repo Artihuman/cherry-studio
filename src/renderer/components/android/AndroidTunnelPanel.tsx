@@ -2,7 +2,7 @@ import { Globe, PlugZap, RefreshCw, ShieldAlert, Unplug } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Badge, Button, Input, ScrollArea } from '@cherrystudio/ui'
+import { Badge, Button, Input, ScrollArea, SegmentedControl } from '@cherrystudio/ui'
 import { ipcApi } from '@renderer/ipc'
 import type { AndroidTunnelProbe, AndroidTunnelStatus } from '@shared/ipc/schemas/android'
 
@@ -148,18 +148,14 @@ export function AndroidTunnelPanel({ busy }: { busy: boolean }) {
             </span>
           </div>
           <div className="flex items-center gap-1.5">
-            {TTL_OPTIONS.map((minutes) => (
-              <Button
-                key={minutes}
-                type="button"
-                variant={ttlMinutes === minutes ? 'secondary' : 'ghost'}
-                size="sm"
-                className="h-5 px-2 text-[11px]"
-                disabled={running}
-                onClick={() => setTtlMinutes(minutes)}>
-                {minutes}m
-              </Button>
-            ))}
+            <SegmentedControl
+              size="sm"
+              value={String(ttlMinutes)}
+              onValueChange={(value) => setTtlMinutes(Number(value))}
+              disabled={running}
+              aria-label={t('androidEmulator.tunnel.ttl', { minutes: ttlMinutes })}
+              options={TTL_OPTIONS.map((minutes) => ({ value: String(minutes), label: `${minutes}m` }))}
+            />
           </div>
         </div>
       </ScrollArea>

@@ -1,8 +1,8 @@
-import { Download, Package, RefreshCw, Search, ShieldX } from 'lucide-react'
+import { Download, Package, RefreshCw, ShieldX } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Badge, Button, Input, ScrollArea } from '@cherrystudio/ui'
+import { Badge, Button, ScrollArea, SearchInput } from '@cherrystudio/ui'
 import { ipcApi } from '@renderer/ipc'
 import type { AndroidStoreEntry, AndroidStoreIndexResult } from '@shared/ipc/schemas/android'
 
@@ -99,13 +99,14 @@ export function AndroidStorePanel({ deviceId, busy }: { deviceId: string; busy: 
           </Badge>
         )}
         <span className="truncate text-[10px] text-muted-foreground">{index?.meta.address ?? ''}</span>
-        <div className="relative ml-auto min-w-28 flex-1 max-w-44">
-          <Search className="pointer-events-none absolute top-1/2 left-2 size-3 -translate-y-1/2 text-muted-foreground" />
-          <Input
+        <div className="ml-auto min-w-28 max-w-44 flex-1">
+          <SearchInput
             value={query}
             onChange={(e) => setQuery(e.target.value)}
+            onClear={() => setQuery('')}
+            clearLabel={t('common.clear')}
             placeholder={t('androidEmulator.store.searchPlaceholder')}
-            className="h-6 pl-6 text-xs"
+            className="h-6 text-xs"
           />
         </div>
         <Button

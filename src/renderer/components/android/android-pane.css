@@ -1,0 +1,97 @@
+/*
+ * Owner-local surface for the Android pane (W3-P1).
+ *
+ * The iOS feel here is material, not colour: a translucent surface, one hairline drawn inside
+ * the element so it costs no layout, and the shared radius ladder. Every value references a
+ * semantic token — no literal colours — and nothing in this file is exported as a public token.
+ *
+ * Blur budget: the bars and sheets sit outside the video rectangle (flex siblings above and below it),
+ * so their backdrop-filter only samples the static pane surface behind them. The only elements
+ * allowed to blur over the live canvas are the gaming chips, capped at 4px and few in number.
+ */
+
+.android-pane {
+  --android-bar-bg: color-mix(in srgb, var(--card) 78%, transparent);
+  --android-bar-blur: blur(8px) saturate(1.1);
+  --android-sheet-bg: color-mix(in srgb, var(--card) 82%, transparent);
+  --android-sheet-blur: blur(10px) saturate(1.05);
+  --android-sheet-elevation: 0 -6px 16px -10px color-mix(in srgb, var(--foreground) 16%, transparent);
+  --android-chip-bg: color-mix(in srgb, var(--card) 85%, transparent);
+  --android-chip-blur: blur(4px);
+  --android-card-bg: color-mix(in srgb, var(--card) 70%, transparent);
+  --android-hairline: var(--border-subtle);
+  --android-ease-out: cubic-bezier(0.32, 0.72, 0, 1);
+  --android-ease-in: cubic-bezier(0.4, 0, 1, 1);
+  --android-duration-sheet: 220ms;
+  --android-duration-quick: 150ms;
+  --android-drawer-height: 16rem;
+}
+
+/* Toolbar / control bar: translucent card surface with one soft blur, hairline kept from classes. */
+.android-bar {
+  background: var(--android-bar-bg);
+  -webkit-backdrop-filter: var(--android-bar-blur);
+  backdrop-filter: var(--android-bar-blur);
+}
+
+/* The bottom bar reads as an edge of the pane rather than a floating card. */
+.android-bar--bottom {
+  background: color-mix(in srgb, var(--card) 86%, transparent);
+}
+
+/*
+ * Sheet: the drawer / panel container. Radius follows the shared ladder (top two corners only),
+ * and the top edge is a hairline drawn inside the box, so it never adds a pixel of height.
+ * It never overlaps the video rectangle, so its blur cannot cost a decode frame.
+ */
+.android-sheet {
+  background: var(--android-sheet-bg);
+  -webkit-backdrop-filter: var(--android-sheet-blur);
+  backdrop-filter: var(--android-sheet-blur);
+  border-top-left-radius: var(--radius-xl);
+  border-top-right-radius: var(--radius-xl);
+  box-shadow:
+    inset 0 1px 0 var(--android-hairline),
+    var(--android-sheet-elevation);
+}
+
+/* Inset hairline for cards nested inside a sheet: no real border, no layout shift. */
+.android-card {
+  background: var(--android-card-bg);
+  border-radius: var(--radius-lg);
+  box-shadow: inset 0 0 0 1px var(--android-hairline);
+}
+
+/* Floating chips over the live canvas: translucent, 4px blur, round by the shared ladder. */
+.android-chip {
+  background: var(--android-chip-bg);
+  -webkit-backdrop-filter: var(--android-chip-blur);
+  backdrop-filter: var(--android-chip-blur);
+}
+
+.android-sheet-in {
+  animation: android-sheet-in var(--android-duration-sheet) var(--android-ease-out) both;
+}
+
+@keyframes android-sheet-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .android-sheet-in {
+    animation: none;
+  }
+
+  .android-chip,
+  .android-bar,
+  .android-sheet {
+    transition: none;
+  }
+}

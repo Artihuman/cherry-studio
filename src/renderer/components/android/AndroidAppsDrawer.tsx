@@ -1,8 +1,8 @@
-import { Eraser, Info, Link2, Package, Play, RefreshCw, Search, Square, Trash2, Upload } from 'lucide-react'
+import { Eraser, Info, Link2, Package, Play, RefreshCw, Square, Trash2, Upload } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Badge, Button, Input, ScrollArea } from '@cherrystudio/ui'
+import { Badge, Button, EmptyState, Input, ScrollArea, SearchInput, SegmentedControl } from '@cherrystudio/ui'
 import type { AndroidPackageInfo } from '@shared/ipc/schemas/android'
 
 export interface AndroidAppsDrawerProps {
@@ -56,46 +56,35 @@ export function AndroidAppsDrawer({
   return (
     <div
       data-ui="android-emulator.apps-drawer"
-      className="flex h-64 shrink-0 flex-col rounded-t-xl border-border-subtle border-t bg-card">
+      className="android-sheet android-sheet-in flex h-64 shrink-0 flex-col border-border-subtle border-t">
       <div className="flex flex-wrap items-center gap-1.5 border-border-subtle border-b px-3 py-1.5">
         <Package className="size-3.5 text-muted-foreground" />
         <span className="font-medium text-foreground text-xs">{t('androidEmulator.apps.title')}</span>
         <Badge variant="secondary" className="px-1.5 py-0 text-xs">
           {filtered.length}
         </Badge>
-        <div className="flex items-center rounded-md border border-border-subtle bg-background p-0.5">
-          <Button
-            type="button"
-            variant={!includeSystem ? 'secondary' : 'ghost'}
-            size="sm"
-            className="h-5 px-2 text-[11px]"
-            onClick={() => {
-              if (!includeSystem) return
-              setIncludeSystem(false)
-              void onRefresh(false)
-            }}>
-            {t('androidEmulator.apps.userTab')}
-          </Button>
-          <Button
-            type="button"
-            variant={includeSystem ? 'secondary' : 'ghost'}
-            size="sm"
-            className="h-5 px-2 text-[11px]"
-            onClick={() => {
-              if (includeSystem) return
-              setIncludeSystem(true)
-              void onRefresh(true)
-            }}>
-            {t('androidEmulator.apps.system')}
-          </Button>
-        </div>
-        <div className="relative ml-auto min-w-28 flex-1 max-w-44">
-          <Search className="pointer-events-none absolute top-1/2 left-2 size-3 -translate-y-1/2 text-muted-foreground" />
-          <Input
+        <SegmentedControl
+          size="sm"
+          value={includeSystem ? 'system' : 'user'}
+          onValueChange={(value) => {
+            const next = value === 'system'
+            if (next === includeSystem) return
+            setIncludeSystem(next)
+            void onRefresh(next)
+          }}
+          options={[
+            { value: 'user', label: t('androidEmulator.apps.userTab') },
+            { value: 'system', label: t('androidEmulator.apps.system') }
+          ]}
+        />
+        <div className="ml-auto min-w-28 max-w-44 flex-1">
+          <SearchInput
             value={query}
             onChange={(e) => setQuery(e.target.value)}
+            onClear={() => setQuery('')}
+            clearLabel={t('common.clear')}
             placeholder={t('androidEmulator.apps.searchPlaceholder')}
-            className="h-6 pl-6 text-xs"
+            className="h-6 text-xs"
           />
         </div>
         {onInstallApk && (
@@ -156,7 +145,7 @@ export function AndroidAppsDrawer({
       )}
       <ScrollArea className="min-h-0 flex-1">
         {filtered.length === 0 ? (
-          <div className="px-3 py-4 text-center text-muted-foreground text-xs">{t('androidEmulator.apps.empty')}</div>
+          <EmptyState compact illustration="inbox" title={t('androidEmulator.apps.empty')} />
         ) : (
           <div className="divide-y divide-border-subtle">
             {filtered.map((pkg) => (

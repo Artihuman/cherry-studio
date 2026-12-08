@@ -18,7 +18,7 @@ import {
   Video,
   Wifi
 } from 'lucide-react'
-import { type KeyboardEvent, useRef, useState } from 'react'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -26,11 +26,14 @@ import {
   Button,
   Input,
   ScrollArea,
+  SegmentedControl,
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
-  SelectValue
+  SelectValue,
+  Slider,
+  Switch
 } from '@cherrystudio/ui'
 import type { AndroidKeymapProfile, AndroidMacro, AndroidMacroStep } from '@shared/android/gaming'
 import type {
@@ -41,8 +44,6 @@ import type {
 } from '@shared/ipc/schemas/android'
 
 export type ToolboxTab = 'gaming' | 'hardware' | 'media'
-
-const TOOLBOX_TABS: readonly ToolboxTab[] = ['gaming', 'hardware', 'media']
 
 export interface AndroidToolboxDrawerProps {
   busy: boolean
@@ -113,29 +114,6 @@ export function AndroidToolboxDrawer({
 }: AndroidToolboxDrawerProps) {
   const { t } = useTranslation()
   const [tab, setTab] = useState<ToolboxTab>('gaming')
-  const tabRefs = useRef<Partial<Record<ToolboxTab, HTMLButtonElement | null>>>({})
-
-  // Roving tabindex: the tablist is one tab stop, arrows move between tabs.
-  // Without this, `role="tab"` would promise keyboard navigation that is not
-  // there, which is worse than leaving them as plain buttons.
-  const handleTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
-    const index = TOOLBOX_TABS.indexOf(tab)
-    const next =
-      event.key === 'ArrowRight'
-        ? (index + 1) % TOOLBOX_TABS.length
-        : event.key === 'ArrowLeft'
-          ? (index - 1 + TOOLBOX_TABS.length) % TOOLBOX_TABS.length
-          : event.key === 'Home'
-            ? 0
-            : event.key === 'End'
-              ? TOOLBOX_TABS.length - 1
-              : -1
-    if (next < 0) return
-    event.preventDefault()
-    const target = TOOLBOX_TABS[next]
-    setTab(target)
-    tabRefs.current[target]?.focus()
-  }
 
   // Macro quick builder state
   const [macroName, setMacroName] = useState('')
@@ -178,74 +156,48 @@ export function AndroidToolboxDrawer({
   return (
     <div
       data-ui="android-emulator.toolbox-drawer"
-      className="flex h-64 shrink-0 flex-col rounded-t-xl border-border-subtle border-t bg-card">
-      <div
-        role="tablist"
-        aria-label={t('androidEmulator.toolbox.toggleButton')}
-        className="flex items-center gap-1 border-border-subtle border-b px-2.5 py-1.5">
-        <Button
-          type="button"
-          role="tab"
-          id="android-toolbox-tab-gaming"
-          aria-controls="android-toolbox-panel-gaming"
-          aria-selected={tab === 'gaming'}
-          tabIndex={tab === 'gaming' ? 0 : -1}
-          ref={(node) => {
-            tabRefs.current.gaming = node
-          }}
-          onKeyDown={handleTabKeyDown}
+      className="android-sheet android-sheet-in flex h-64 shrink-0 flex-col border-border-subtle border-t">
+      <div className="flex items-center gap-1 border-border-subtle border-b px-2.5 py-1.5">
+        <SegmentedControl
           size="sm"
-          variant={tab === 'gaming' ? 'secondary' : 'ghost'}
-          className="h-6 px-2 text-xs"
-          onClick={() => setTab('gaming')}>
-          <Gamepad2 className="mr-1 size-3.5" />
-          {t('androidEmulator.toolbox.tabs.gaming')}
-        </Button>
-        <Button
-          type="button"
-          role="tab"
-          id="android-toolbox-tab-hardware"
-          aria-controls="android-toolbox-panel-hardware"
-          aria-selected={tab === 'hardware'}
-          tabIndex={tab === 'hardware' ? 0 : -1}
-          ref={(node) => {
-            tabRefs.current.hardware = node
-          }}
-          onKeyDown={handleTabKeyDown}
-          size="sm"
-          variant={tab === 'hardware' ? 'secondary' : 'ghost'}
-          className="h-6 px-2 text-xs"
-          onClick={() => setTab('hardware')}>
-          <Wifi className="mr-1 size-3.5" />
-          {t('androidEmulator.toolbox.tabs.hardware')}
-        </Button>
-        <Button
-          type="button"
-          role="tab"
-          id="android-toolbox-tab-media"
-          aria-controls="android-toolbox-panel-media"
-          aria-selected={tab === 'media'}
-          tabIndex={tab === 'media' ? 0 : -1}
-          ref={(node) => {
-            tabRefs.current.media = node
-          }}
-          onKeyDown={handleTabKeyDown}
-          size="sm"
-          variant={tab === 'media' ? 'secondary' : 'ghost'}
-          className="h-6 px-2 text-xs"
-          onClick={() => setTab('media')}>
-          <Video className="mr-1 size-3.5" />
-          {t('androidEmulator.toolbox.tabs.media')}
-        </Button>
+          aria-label={t('androidEmulator.toolbox.toggleButton')}
+          value={tab}
+          onValueChange={setTab}
+          options={[
+            {
+              value: 'gaming',
+              label: (
+                <>
+                  <Gamepad2 className="size-3.5" />
+                  {t('androidEmulator.toolbox.tabs.gaming')}
+                </>
+              )
+            },
+            {
+              value: 'hardware',
+              label: (
+                <>
+                  <Wifi className="size-3.5" />
+                  {t('androidEmulator.toolbox.tabs.hardware')}
+                </>
+              )
+            },
+            {
+              value: 'media',
+              label: (
+                <>
+                  <Video className="size-3.5" />
+                  {t('androidEmulator.toolbox.tabs.media')}
+                </>
+              )
+            }
+          ]}
+        />
       </div>
 
       <ScrollArea className="min-h-0 flex-1" contentProps={{ className: 'p-2.5' }}>
         {tab === 'gaming' && (
-          <div
-            role="tabpanel"
-            id="android-toolbox-panel-gaming"
-            aria-labelledby="android-toolbox-tab-gaming"
-            className="space-y-3 text-xs">
+          <div role="tabpanel" className="space-y-3 text-xs">
             <div className="flex flex-wrap items-center gap-1.5">
               <Button
                 type="button"
@@ -278,7 +230,7 @@ export function AndroidToolboxDrawer({
               </Button>
             </div>
 
-            <div className="space-y-1.5 rounded-md border border-border-subtle bg-background p-2">
+            <div className="android-card space-y-1.5 p-2">
               <div className="font-medium text-foreground">{t('androidEmulator.macros.title')}</div>
               <div className="flex flex-wrap items-center gap-1.5">
                 <Input
@@ -357,11 +309,7 @@ export function AndroidToolboxDrawer({
         )}
 
         {tab === 'hardware' && (
-          <div
-            role="tabpanel"
-            id="android-toolbox-panel-hardware"
-            aria-labelledby="android-toolbox-tab-hardware"
-            className="space-y-2.5 text-xs">
+          <div role="tabpanel" className="space-y-2.5 text-xs">
             <div className="flex flex-wrap items-center gap-1.5">
               <MapPin className="size-3.5 text-muted-foreground" />
               <span className="w-14 text-muted-foreground">{t('androidEmulator.hardware.gps')}</span>
@@ -381,23 +329,22 @@ export function AndroidToolboxDrawer({
             <div className="flex flex-wrap items-center gap-1.5">
               <BatteryCharging className="size-3.5 text-muted-foreground" />
               <span className="w-14 text-muted-foreground">{t('androidEmulator.hardware.battery')}</span>
-              <input
-                type="range"
+              <Slider
+                className="w-24"
                 min={0}
                 max={100}
-                value={batteryLevel}
-                onChange={(e) => setBatteryLevel(Number(e.target.value))}
-                className="w-24 accent-primary"
+                step={1}
+                value={[batteryLevel]}
+                onValueChange={(value) => setBatteryLevel(value[0] ?? batteryLevel)}
+                aria-label={t('androidEmulator.hardware.battery')}
               />
               <span className="w-8 font-mono">{batteryLevel}%</span>
-              <Button
-                type="button"
-                size="sm"
-                variant={batteryCharging ? 'secondary' : 'outline'}
-                className="h-6 px-2 text-xs"
-                onClick={() => setBatteryCharging((c) => !c)}>
-                {batteryCharging ? 'AC' : 'BAT'}
-              </Button>
+              <Switch
+                size="xs"
+                checked={batteryCharging}
+                onCheckedChange={setBatteryCharging}
+                aria-label={t('androidEmulator.hardware.charging')}
+              />
               <Button
                 type="button"
                 size="sm"
@@ -517,11 +464,7 @@ export function AndroidToolboxDrawer({
         )}
 
         {tab === 'media' && (
-          <div
-            role="tabpanel"
-            id="android-toolbox-panel-media"
-            aria-labelledby="android-toolbox-tab-media"
-            className="space-y-2.5 text-xs">
+          <div role="tabpanel" className="space-y-2.5 text-xs">
             <div className="flex flex-wrap items-center gap-1.5">
               <Button
                 type="button"
@@ -556,6 +499,10 @@ export function AndroidToolboxDrawer({
                 </Button>
               )}
             </div>
+
+            {mediaStatus.recording && (
+              <div className="text-[11px] text-muted-foreground">{t('androidEmulator.media.recordLimit')}</div>
+            )}
 
             <div className="flex items-center gap-1.5">
               <Radio className="size-3.5 shrink-0 text-muted-foreground" />
@@ -593,7 +540,7 @@ export function AndroidToolboxDrawer({
               </div>
             )}
 
-            <div className="space-y-1.5 rounded-md border border-border-subtle bg-background p-2">
+            <div className="android-card space-y-1.5 p-2">
               <div className="flex items-center gap-1.5">
                 <span className="font-medium text-foreground">{t('androidEmulator.sharedFolder.title')}</span>
                 <div className="ml-auto flex items-center gap-1">

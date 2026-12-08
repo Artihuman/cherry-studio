@@ -57,10 +57,8 @@ export function AndroidGamingOverlay({
             <div
               key={binding.id}
               style={{ left: `${binding.centerXRatio * 100}%`, top: `${binding.centerYRatio * 100}%` }}
-              className={`absolute flex size-16 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border text-[10px] font-semibold shadow-sm transition-colors ${
-                isDpadActive
-                  ? 'border-primary bg-primary/40 text-primary-foreground'
-                  : 'border-border bg-card/75 text-foreground'
+              className={`android-chip absolute flex size-16 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border text-[10px] font-semibold shadow-sm transition-colors ${
+                isDpadActive ? 'border-primary bg-primary/40 text-primary-foreground' : 'border-border text-foreground'
               } ${editing ? 'pointer-events-auto cursor-pointer' : ''}`}
               onClick={(e) => {
                 if (!editing) return
@@ -93,8 +91,8 @@ export function AndroidGamingOverlay({
               e.stopPropagation()
               onRemoveBinding(binding.id)
             }}
-            className={`absolute flex min-w-7 h-7 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border px-1.5 font-mono text-[11px] font-semibold shadow-sm transition-colors ${
-              active ? 'border-primary bg-primary text-primary-foreground' : 'border-border bg-card/80 text-foreground'
+            className={`android-chip absolute flex min-w-7 h-7 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border px-1.5 font-mono text-[11px] font-semibold shadow-sm transition-colors ${
+              active ? 'border-primary bg-primary text-primary-foreground' : 'border-border text-foreground'
             } ${editing ? 'pointer-events-auto cursor-pointer hover:border-destructive hover:text-destructive' : ''}`}>
             {binding.label}
           </div>
