@@ -2,13 +2,15 @@
  * Public utility functions for external consumers.
  *
  * This module is part of the PUBLIC API and can be imported via `@cherrystudio/ui/utils`.
- * For internal-only utilities (e.g., Tailwind class merging), use `lib/` instead.
+ * `cn` is re-exported here as the single shared class-merging helper; the internal
+ * `@cherrystudio/ui/lib/utils` path remains valid for existing consumers.
  *
  * @module utils
  */
 
 export { DIALOG_CLOSE_DURATION_MS, DIALOG_UNMOUNT_DELAY_MS } from './dialog'
 export { formatErrorDetails } from './error-details'
+export { cn } from '../lib/utils'
 
 /**
  * Converts `null` to `undefined`, otherwise returns the input value.

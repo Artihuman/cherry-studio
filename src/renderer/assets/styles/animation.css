@@ -1,3 +1,56 @@
+/*
+ * iOS-style motion tokens.
+ *
+ * Easing/duration are values, not behaviors: consumers may combine them with
+ * any property via `var(--cs-*)` or Tailwind arbitrary values. Keep the
+ * reduced-motion overrides below so panels never animate for users who opt out.
+ */
+:root {
+  --cs-ease-ios: cubic-bezier(0.32, 0.72, 0, 1);
+  --cs-duration-ios: 200ms;
+  --cs-duration-ios-fast: 120ms;
+  --cs-transition-ios:
+    color var(--cs-duration-ios) var(--cs-ease-ios), background-color var(--cs-duration-ios) var(--cs-ease-ios),
+    border-color var(--cs-duration-ios) var(--cs-ease-ios), box-shadow var(--cs-duration-ios) var(--cs-ease-ios),
+    opacity var(--cs-duration-ios) var(--cs-ease-ios), transform var(--cs-duration-ios) var(--cs-ease-ios);
+}
+
+.transition-ios {
+  transition: var(--cs-transition-ios);
+}
+
+.transition-ios-fast {
+  transition: var(--cs-transition-ios);
+  transition-duration: var(--cs-duration-ios-fast);
+}
+
+@keyframes ios-panel-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.98);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.ios-panel-in {
+  animation: ios-panel-in var(--cs-duration-ios) var(--cs-ease-ios) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .transition-ios,
+  .transition-ios-fast {
+    transition-duration: 0.01ms;
+  }
+
+  .ios-panel-in {
+    animation: none;
+  }
+}
+
 @keyframes animation-pulse {
   0% {
     box-shadow: 0 0 0 0 rgba(var(--pulse-color), 0.5);

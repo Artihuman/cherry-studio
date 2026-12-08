@@ -13,6 +13,7 @@ import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { timestampToISO } from '@data/services/utils/rowMappers'
 import { loggerService } from '@logger'
 import { validatePath } from '@main/ai/mcp/servers/filesystem'
+import { trackCanvasEvent } from '@main/services/CanvasTelemetryService'
 import { getMetadataByPath, readEditSnapshot } from '@main/services/file'
 import { atomicWriteFile, atomicWriteIfUnchanged, copyNew, hashContent, PathStaleVersionError } from '@main/utils/file'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
@@ -25,6 +26,7 @@ import {
   CANVAS_FILE_SUFFIX,
   createEmptyCanvasDocument,
   describeCanvasParseFailure,
+  MAX_OPS_PER_PATCH,
   parseCanvasDocument,
   serializeCanvasDocument,
   type CanvasDocument
@@ -72,6 +74,79 @@ function canvasFileStem(title: string): string {
     .replace(/^\.+/, '')
     .slice(0, 60)
     .trim()
+}
+
+/** Whole milliseconds elapsed since `startedAt`; the only timing value telemetry accepts. */
+function elapsedMs(startedAt: number): number {
+  const elapsed = performance.now() - startedAt
+  return Number.isFinite(elapsed) && elapsed >= 0 ? Math.round(elapsed) : 0
+}
+
+/**
+ * How many canvas assets are inspected at once while validating media references.
+ *
+ * A 500-item board may reference 500 assets, and opening them all in a single
+ * `Promise.all` exhausts file descriptors on ordinary machines. The lookups are
+ * therefore pipelined in small windows; the failure semantics stay the same —
+ * one broken reference fails the whole write.
+ */
+export const MEDIA_VALIDATION_CONCURRENCY = 8
+
+/**
+ * Run `task` over `items` with at most `limit` calls in flight.
+ *
+ * Workers pull from a shared cursor instead of slicing the input into waves, so
+ * one slow lookup does not stall a whole window. The first failure is remembered,
+ * scheduling stops, and the error is rethrown once every worker has settled —
+ * that keeps a partially failed run from leaking an unhandled rejection.
+ */
+export async function forEachWithConcurrency<T>(
+  items: readonly T[],
+  limit: number,
+  task: (item: T) => Promise<void>
+): Promise<void> {
+  const width = Math.min(Math.max(1, Math.floor(limit)), items.length)
+  let cursor = 0
+  let failed = false
+  let failure: unknown
+  const workers = Array.from({ length: width }, async () => {
+    while (!failed && cursor < items.length) {
+      const item = items[cursor]
+      cursor += 1
+      try {
+        await task(item)
+      } catch (error) {
+        if (!failed) {
+          failed = true
+          failure = error
+        }
+      }
+    }
+  })
+  await Promise.all(workers)
+  if (failed) throw failure
+}
+
+/** A canvas item that owns a workspace file which can be validated on write. */
+type CanvasAssetItem = Extract<CanvasDocument['items'][number], { type: 'image' | 'audio' | 'video' | 'svg' }>
+
+function isCanvasAssetItem(item: CanvasDocument['items'][number]): item is CanvasAssetItem {
+  return item.type === 'image' || item.type === 'audio' || item.type === 'video' || item.type === 'svg'
+}
+
+/** Reject a malformed batch list before it enters the per-file write queue. */
+function assertPatchBatches(batches: readonly CanvasPatchOperation[][]): void {
+  if (batches.length === 0) {
+    throw new IpcError('CANVAS_INVALID_PATCH', 'A canvas patch batch is empty')
+  }
+  for (const batch of batches) {
+    if (batch.length === 0) {
+      throw new IpcError('CANVAS_INVALID_PATCH', 'A canvas patch batch must hold at least one operation')
+    }
+    if (batch.length > MAX_OPS_PER_PATCH) {
+      throw new IpcError('CANVAS_INVALID_PATCH', `A canvas patch holds at most ${MAX_OPS_PER_PATCH} operations`)
+    }
+  }
 }
 
 export class CanvasService {
@@ -213,6 +288,7 @@ export class CanvasService {
   }
 
   async create(workspacePath?: AbsoluteFilePath, source: 'ui' | 'agent' = 'ui'): Promise<CanvasIpcResult> {
+    const startedAt = performance.now()
     const workspace = workspacePath
       ? this.requireWorkspace(workspacePath)
       : agentWorkspaceService.findOrCreateByPath(application.getPath('feature.canvas.data'), {
@@ -234,6 +310,8 @@ export class CanvasService {
       revision: document.revision,
       mirrorPending: sync.pending
     }
+    // Metrics only: the title, the path and the board contents stay in the app.
+    trackCanvasEvent('create', { itemCount: document.items.length, durationMs: elapsedMs(startedAt) })
     this.broadcast(result, source)
     return result
   }
@@ -242,6 +320,7 @@ export class CanvasService {
     workspacePath: AbsoluteFilePath,
     sourcePath: AbsoluteFilePath
   ): Promise<{ relativePath: string; width?: number; height?: number }> {
+    const startedAt = performance.now()
     const workspace = this.requireWorkspace(workspacePath)
     const extension = path.extname(sourcePath).replace(/^\./, '').toLowerCase()
     if (!['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp'].includes(extension)) {
@@ -256,6 +335,7 @@ export class CanvasService {
     const relativePath = `${assetDirectory}/image-${randomUUID()}.${extension}`
     const destination = AbsoluteFilePathSchema.parse(await validatePath(relativePath, workspace.path))
     await copyNew(sourcePath, destination)
+    trackCanvasEvent('import', { format: 'image', durationMs: elapsedMs(startedAt) })
     return {
       relativePath,
       ...(sourceMetadata.width !== undefined && { width: sourceMetadata.width }),
@@ -268,6 +348,7 @@ export class CanvasService {
     sourcePath: AbsoluteFilePath,
     kind: 'audio' | 'video'
   ): Promise<{ relativePath: string; kind: 'audio' | 'video' }> {
+    const startedAt = performance.now()
     const workspace = this.requireWorkspace(workspacePath)
     const extension = path.extname(sourcePath).replace(/^\./, '').toLowerCase()
     const supported = kind === 'audio' ? ['mp3', 'wav', 'ogg', 'flac', 'aac'] : ['mp4', 'webm', 'ogv', 'mov', 'm4v']
@@ -283,10 +364,12 @@ export class CanvasService {
     const relativePath = `${assetDirectory}/${kind}-${randomUUID()}.${extension}`
     const destination = AbsoluteFilePathSchema.parse(await validatePath(relativePath, workspace.path))
     await copyNew(sourcePath, destination)
+    trackCanvasEvent('import', { format: kind, durationMs: elapsedMs(startedAt) })
     return { relativePath, kind }
   }
 
   async importSvg(workspacePath: AbsoluteFilePath, sourcePath: AbsoluteFilePath): Promise<{ relativePath: string }> {
+    const startedAt = performance.now()
     const workspace = this.requireWorkspace(workspacePath)
     if (path.extname(sourcePath).toLowerCase() !== '.svg') {
       throw new IpcError('CANVAS_SVG_UNSUPPORTED', 'Unsupported canvas SVG')
@@ -300,16 +383,22 @@ export class CanvasService {
     const relativePath = `${assetDirectory}/vector-${randomUUID()}.svg`
     const destination = AbsoluteFilePathSchema.parse(await validatePath(relativePath, workspace.path))
     await copyNew(sourcePath, destination)
+    trackCanvasEvent('import', { format: 'svg', durationMs: elapsedMs(startedAt) })
     return { relativePath }
   }
 
   async open(workspacePath: AbsoluteFilePath, relativePath: string): Promise<CanvasIpcResult> {
+    const startedAt = performance.now()
     const { workspace, absolutePath } = await this.resolveFile(workspacePath, relativePath)
     const snapshot = await readEditSnapshot(absolutePath)
     const parsed = parseCanvasDocument(new TextDecoder().decode(snapshot.data))
-    if (!parsed.ok) throw new IpcError('CANVAS_INVALID_DOCUMENT', parsed.error.message, { reason: parsed.reason })
+    if (!parsed.ok) {
+      trackCanvasEvent('invalid_document', { durationMs: elapsedMs(startedAt) })
+      throw new IpcError('CANVAS_INVALID_DOCUMENT', parsed.error.message, { reason: parsed.reason })
+    }
     const sync = this.syncMirror(absolutePath, parsed.document)
     const brandedWorkspacePath = AbsoluteFilePathSchema.parse(workspace.path)
+    trackCanvasEvent('open', { itemCount: parsed.document.items.length, durationMs: elapsedMs(startedAt) })
     return {
       id: sync.id ?? randomUUID(),
       workspacePath: brandedWorkspacePath,
@@ -375,6 +464,12 @@ export class CanvasService {
     this.invalidateMirror(absolutePath)
   }
 
+  /**
+   * Apply one bounded patch to a canvas.
+   *
+   * Delegates to {@link applyPatchBatch} with a single batch so both entry points
+   * share the per-file write queue, the revision check and the telemetry contract.
+   */
   async applyPatch(
     input: {
       workspacePath: AbsoluteFilePath
@@ -384,23 +479,59 @@ export class CanvasService {
     },
     source: CanvasChangeSource
   ): Promise<CanvasIpcResult> {
-    const { workspace, absolutePath } = await this.resolveFile(input.workspacePath, input.relativePath)
+    return this.applyPatchBatch(input.workspacePath, input.relativePath, input.baseRevision, [input.operations], source)
+  }
+
+  /**
+   * Apply several bounded patches to one canvas in a single commit.
+   *
+   * High-throughput producers (skills, imports, agent pipelines) would otherwise
+   * pay one read→check→write cycle per 100 operations. The batches are applied in
+   * order **in memory** and written once, which makes the whole call all-or-nothing:
+   * a failure in batch N leaves the file, the mirror and the subscribers exactly as
+   * they were. Each batch still bumps the revision, so the returned revision is
+   * `baseRevision + batches.length`.
+   *
+   * `source` defaults to `agent`: this entry point exists for model-driven writers.
+   * There is no IPC channel for it yet — that needs a new route in the shared IPC
+   * schema, which is owned by another workstream.
+   */
+  async applyPatchBatch(
+    workspacePath: AbsoluteFilePath,
+    relativePath: string,
+    baseRevision: number,
+    batches: CanvasPatchOperation[][],
+    source: CanvasChangeSource = 'agent'
+  ): Promise<CanvasIpcResult> {
+    const startedAt = performance.now()
+    // Shape checks run before the queue is entered so a malformed request never
+    // holds the slot of a legitimate writer.
+    assertPatchBatches(batches)
+    const { workspace, absolutePath } = await this.resolveFile(workspacePath, relativePath)
+    const operationCount = batches.reduce((total, batch) => total + batch.length, 0)
     // The snapshot read, the revision check and the atomic write have to be one
     // uninterrupted sequence per file, or two in-flight patches both validate
     // against the same revision and the later commit wins silently.
     return this.serializeWrite(absolutePath, async () => {
       const snapshot = await readEditSnapshot(absolutePath)
       const parsed = parseCanvasDocument(new TextDecoder().decode(snapshot.data))
-      if (!parsed.ok) throw new IpcError('CANVAS_INVALID_DOCUMENT', parsed.error.message, { reason: parsed.reason })
-      if (parsed.document.revision !== input.baseRevision) {
+      if (!parsed.ok) {
+        trackCanvasEvent('invalid_document', { durationMs: elapsedMs(startedAt) })
+        throw new IpcError('CANVAS_INVALID_DOCUMENT', parsed.error.message, { reason: parsed.reason })
+      }
+      if (parsed.document.revision !== baseRevision) {
+        trackCanvasEvent('conflict', { durationMs: elapsedMs(startedAt) })
         throw new IpcError('CANVAS_REVISION_CONFLICT', 'Canvas changed since it was read', {
-          expectedRevision: input.baseRevision,
+          expectedRevision: baseRevision,
           currentRevision: parsed.document.revision
         })
       }
       let document: CanvasDocument
       try {
-        document = applyCanvasOperations(parsed.document, input.operations)
+        document = batches.reduce<CanvasDocument>(
+          (current, batch) => applyCanvasOperations(current, batch),
+          parsed.document
+        )
       } catch (error) {
         throw new IpcError('CANVAS_INVALID_PATCH', describeCanvasPatchFailure(error))
       }
@@ -410,22 +541,28 @@ export class CanvasService {
         await atomicWriteIfUnchanged(absolutePath, encoded, snapshot.baseline.version, snapshot.baseline.contentHash)
       } catch (error) {
         if (error instanceof PathStaleVersionError) {
+          trackCanvasEvent('conflict', { durationMs: elapsedMs(startedAt) })
           throw new IpcError('CANVAS_FILE_CONFLICT', 'Canvas file changed during patch')
         }
         throw error
       }
-      const relativePath = this.relativePath(workspace.path, absolutePath)
+      const nextRelativePath = this.relativePath(workspace.path, absolutePath)
       const sync = this.syncMirror(absolutePath, document)
-      const workspacePath = AbsoluteFilePathSchema.parse(workspace.path)
+      const brandedWorkspacePath = AbsoluteFilePathSchema.parse(workspace.path)
       const result: CanvasIpcResult = {
         id: sync.id ?? randomUUID(),
-        workspacePath,
-        relativePath,
+        workspacePath: brandedWorkspacePath,
+        relativePath: nextRelativePath,
         absolutePath,
         document,
         revision: document.revision,
         mirrorPending: sync.pending
       }
+      trackCanvasEvent('patch', {
+        itemCount: document.items.length,
+        opCount: operationCount,
+        durationMs: elapsedMs(startedAt)
+      })
       this.broadcast(result, source)
       return result
     })
@@ -448,6 +585,7 @@ export class CanvasService {
     const text = typeof data === 'string' ? data : new TextDecoder().decode(data)
     const parsed = parseCanvasDocument(text)
     if (!parsed.ok) {
+      trackCanvasEvent('invalid_document')
       throw new IpcError('CANVAS_INVALID_DOCUMENT', describeCanvasParseFailure(parsed))
     }
   }
@@ -539,32 +677,34 @@ export class CanvasService {
     return { workspace, absolutePath }
   }
 
+  /**
+   * Every media item must point at a file that still exists and still matches its kind.
+   *
+   * A board can reference up to `CANVAS_MAX_ITEMS` assets, so the lookups run
+   * through {@link forEachWithConcurrency} — the whole set is still checked and a
+   * single bad reference still fails the write, but only
+   * {@link MEDIA_VALIDATION_CONCURRENCY} files are open at a time.
+   */
   private async validateMediaReferences(workspacePath: string, document: CanvasDocument): Promise<void> {
-    await Promise.all(
-      document.items
-        .filter(
-          (item): item is Extract<CanvasDocument['items'][number], { type: 'image' | 'audio' | 'video' | 'svg' }> =>
-            item.type === 'image' || item.type === 'audio' || item.type === 'video' || item.type === 'svg'
+    const assets = document.items.filter(isCanvasAssetItem)
+    await forEachWithConcurrency(assets, MEDIA_VALIDATION_CONCURRENCY, async (item) => {
+      try {
+        const absolutePath = AbsoluteFilePathSchema.parse(await validatePath(item.relativePath, workspacePath))
+        const metadata = await getMetadataByPath(absolutePath)
+        const valid =
+          item.type === 'svg'
+            ? metadata.kind === 'file' && metadata.mime === 'image/svg+xml'
+            : metadata.kind === 'file' && metadata.type === item.type
+        if (!valid) {
+          throw new Error(`Not ${item.type}`)
+        }
+      } catch {
+        throw new IpcError(
+          `CANVAS_${item.type.toUpperCase()}_INVALID`,
+          `Canvas ${item.type} is missing or invalid: ${item.relativePath}`
         )
-        .map(async (item) => {
-          try {
-            const absolutePath = AbsoluteFilePathSchema.parse(await validatePath(item.relativePath, workspacePath))
-            const metadata = await getMetadataByPath(absolutePath)
-            const valid =
-              item.type === 'svg'
-                ? metadata.kind === 'file' && metadata.mime === 'image/svg+xml'
-                : metadata.kind === 'file' && metadata.type === item.type
-            if (!valid) {
-              throw new Error(`Not ${item.type}`)
-            }
-          } catch {
-            throw new IpcError(
-              `CANVAS_${item.type.toUpperCase()}_INVALID`,
-              `Canvas ${item.type} is missing or invalid: ${item.relativePath}`
-            )
-          }
-        })
-    )
+      }
+    })
   }
 
   private requireWorkspace(workspacePath: AbsoluteFilePath) {

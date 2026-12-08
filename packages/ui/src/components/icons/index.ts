@@ -26,6 +26,14 @@ export type { ModelIconKey } from './models/meta-catalog'
 export { getProviderIconAssetMetrics, type ProviderIconAssetMetrics } from './provider-icon-metrics'
 export { PROVIDER_ICON_META_CATALOG, type ProviderIconKey } from './providers/meta-catalog'
 export {
+  SF_SYMBOL_SIZES,
+  SF_SYMBOL_STROKE_WIDTH,
+  sfSymbolAttributes,
+  type SfSymbolProps,
+  type SfSymbolSize,
+  type SfSymbolSvgAttributes
+} from './sf-symbols'
+export {
   type IconRef,
   modelIconRef,
   providerIconRef,

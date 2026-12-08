@@ -3,7 +3,8 @@ import {
   CANVAS_MAX_TEXT_LENGTH,
   CanvasItemSchema,
   type CanvasDocument,
-  type CanvasItem
+  type CanvasItem,
+  type CanvasNodeVariant
 } from './canvas'
 
 /** Node text metrics: the same numbers the editor renders with, so a laid-out box fits its label. */
@@ -51,7 +52,8 @@ const INSERTION_V_GAP = 32
 const INSERTION_ROW_MAX_WIDTH = 960
 
 export type CanvasDiagramShape = 'rectangle' | 'rounded' | 'diamond'
-export type CanvasDiagramVariant = 'flowchart' | 'mindmap'
+/** Mirrors the persisted node variant union; non-mindmap variants use flowchart placement. */
+export type CanvasDiagramVariant = CanvasNodeVariant
 
 export interface CanvasDiagramNodeSpec {
   id: string

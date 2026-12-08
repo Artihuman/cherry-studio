@@ -294,6 +294,78 @@ describe('layoutCanvasDocument', () => {
   })
 })
 
+describe('workflow node variants', () => {
+  it('composes trigger/action/condition nodes with flowchart placement', () => {
+    const document = composed({
+      variant: 'trigger',
+      nodes: [
+        { id: 'trigger', label: 'Trigger' },
+        { id: 'action', label: 'Action' },
+        { id: 'condition', label: 'Condition' }
+      ],
+      edges: [
+        { from: 'trigger', to: 'action' },
+        { from: 'action', to: 'condition' }
+      ]
+    })
+    const nodes = nodesOf(document)
+    expect(nodes.map((node) => node.variant)).toEqual(['trigger', 'trigger', 'trigger'])
+    expect(nodes[0].y).toBeLessThan(nodes[1].y)
+    expect(nodes[1].y).toBeLessThan(nodes[2].y)
+    for (const [index, node] of nodes.entries()) {
+      for (const other of nodes.slice(index + 1)) expect(overlaps(node, other)).toBe(false)
+    }
+  })
+
+  it('re-places documents that mix new workflow variants', () => {
+    const document: CanvasDocument = {
+      ...createEmptyCanvasDocument(),
+      items: [
+        {
+          id: 'start',
+          type: 'node',
+          variant: 'action',
+          shape: 'rectangle',
+          x: 400,
+          y: 400,
+          width: 160,
+          height: 60,
+          text: 'Start'
+        },
+        {
+          id: 'gate',
+          type: 'node',
+          variant: 'condition',
+          shape: 'diamond',
+          x: 10,
+          y: 10,
+          width: 160,
+          height: 60,
+          text: 'Gate'
+        },
+        {
+          id: 'clip',
+          type: 'node',
+          variant: 'media',
+          shape: 'rounded',
+          x: 800,
+          y: 20,
+          width: 160,
+          height: 60,
+          text: 'Clip'
+        },
+        { id: 'edge', type: 'connector', fromId: 'start', toId: 'gate', style: 'arrow' }
+      ]
+    }
+
+    const next = layoutCanvasDocument(document)
+    expect(() => CanvasDocumentSchema.parse(next)).not.toThrow()
+    expect(next.items.map((item) => item.id)).toEqual(['start', 'gate', 'clip', 'edge'])
+    const [start, gate] = nodesOf(next)
+    expect(start.y).toBeLessThan(gate.y)
+  })
+})
+
 describe('layoutCanvasInsertion', () => {
   it('places grouped items side by side and starts a new row for a new group', () => {
     const base = {

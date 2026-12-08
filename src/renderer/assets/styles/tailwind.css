@@ -41,6 +41,88 @@
   }
 }
 
+/*
+ * Reusable iOS-style surfaces and controls for the canvas editor.
+ *
+ * These are plain CSS component classes (not Tailwind utilities), so they are
+ * always emitted and need no content-glob change. All visual values come from
+ * --cs-* tokens; Tailwind utilities in the later `utilities` layer can still
+ * override any property when a call site needs a one-off adjustment.
+ *
+ * Motion tokens (`--cs-duration-ios`, `--cs-ease-ios`) live in animation.css.
+ * Windows that intentionally skip that file simply render without transitions.
+ */
+@layer components {
+  /* iOS glass panel: hairline edge, blurred translucent fill, soft shadow. */
+  .canvas-surface {
+    border: var(--cs-hairline) solid var(--cs-glass-border);
+    border-radius: var(--cs-radius-ios);
+    background-color: var(--cs-glass-bg);
+    box-shadow: var(--cs-glass-shadow);
+    -webkit-backdrop-filter: blur(var(--cs-glass-blur)) saturate(var(--cs-glass-saturate));
+    backdrop-filter: blur(var(--cs-glass-blur)) saturate(var(--cs-glass-saturate));
+  }
+
+  /* Lighter glass for floating layers: tooltips, popovers, menus. */
+  .ios-glass {
+    border: var(--cs-hairline) solid var(--cs-glass-border-strong);
+    border-radius: var(--cs-radius-xl);
+    background-color: var(--cs-glass-bg-strong);
+    box-shadow: var(--cs-glass-shadow-strong);
+    -webkit-backdrop-filter: blur(var(--cs-glass-blur)) saturate(var(--cs-glass-saturate));
+    backdrop-filter: blur(var(--cs-glass-blur)) saturate(var(--cs-glass-saturate));
+  }
+
+  /* iOS-style icon button: 32px target, subtle hover, compressed press state. */
+  .ios-icon-button {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: var(--cs-size-sm);
+    height: var(--cs-size-sm);
+    padding: 0;
+    border: var(--cs-hairline) solid transparent;
+    border-radius: var(--cs-radius-lg);
+    background-color: transparent;
+    color: var(--cs-muted-foreground);
+    line-height: 1;
+    transition:
+      color var(--cs-duration-ios) var(--cs-ease-ios),
+      background-color var(--cs-duration-ios) var(--cs-ease-ios),
+      border-color var(--cs-duration-ios) var(--cs-ease-ios),
+      transform var(--cs-duration-ios) var(--cs-ease-ios);
+  }
+
+  .ios-icon-button:hover:not(:disabled) {
+    background-color: var(--cs-secondary-hover);
+    color: var(--cs-foreground);
+  }
+
+  .ios-icon-button:active:not(:disabled) {
+    background-color: var(--cs-secondary-active);
+    color: var(--cs-foreground);
+    transform: scale(0.94);
+  }
+
+  .ios-icon-button[aria-pressed='true']:not(:disabled),
+  .ios-icon-button[data-active='true']:not(:disabled) {
+    border-color: var(--cs-glass-border);
+    background-color: var(--cs-accent);
+    color: var(--cs-foreground);
+  }
+
+  /* Box-shadow ring avoids the global `*:focus { outline-style: none }` reset. */
+  .ios-icon-button:focus-visible {
+    box-shadow: 0 0 0 2px var(--cs-ring);
+  }
+
+  .ios-icon-button:disabled {
+    cursor: not-allowed;
+    opacity: 0.4;
+  }
+}
+
 /* Let the Electron window surface control the document background. */
 @layer app {
   [data-ui~='file-preview.view'] {

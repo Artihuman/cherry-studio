@@ -1,6 +1,6 @@
 import * as z from 'zod'
 
-import { CanvasDocumentSchema, CanvasPatchOperationSchema } from '@shared/types/canvas'
+import { CanvasDocumentSchema, CanvasPatchOperationSchema, MAX_OPS_PER_PATCH } from '@shared/types/canvas'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 
 import { defineRoute } from '../define'
@@ -79,7 +79,17 @@ export const canvasRequestSchemas = {
       workspacePath,
       relativePath,
       baseRevision: z.number().int().nonnegative(),
-      operations: z.array(CanvasPatchOperationSchema).min(1).max(100)
+      operations: z.array(CanvasPatchOperationSchema).min(1).max(MAX_OPS_PER_PATCH)
+    }),
+    output: canvasResultSchema
+  }),
+  // Batched variant so high-throughput producers apply many ops without one round-trip per batch.
+  'canvas.apply_patch_batch': defineRoute({
+    input: z.strictObject({
+      workspacePath,
+      relativePath,
+      baseRevision: z.number().int().nonnegative(),
+      batches: z.array(z.array(CanvasPatchOperationSchema).min(1).max(MAX_OPS_PER_PATCH)).min(1)
     }),
     output: canvasResultSchema
   })

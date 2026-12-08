@@ -3,7 +3,14 @@ import { index, integer, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqli
 import { createUpdateTimestamps, uuidPrimaryKey } from './_columnHelpers'
 import { agentWorkspaceTable } from './agentWorkspace'
 
-/** Derived index for a workspace-owned `.canvas.json` file. File bytes remain authoritative. */
+/**
+ * Derived index for a workspace-owned `.canvas.json` file. File bytes remain authoritative.
+ *
+ * Only list-level facts are mirrored (title, revision, content hash, item count), so
+ * schema v2 additions — `appearance` overrides, node variants, media `segments` and
+ * connectors that point at any positioned item — need no columns here and no migration:
+ * they live in the file and are re-derived on the next read.
+ */
 export const canvasTable = sqliteTable(
   'canvas',
   {

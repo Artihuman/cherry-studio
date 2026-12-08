@@ -3491,7 +3491,7 @@ describe('AgentRightPane', () => {
         revision: 1,
         document: {
           kind: 'cherry-canvas',
-          schemaVersion: 1,
+          schemaVersion: 2,
           revision: 1,
           width: 1200,
           height: 800,

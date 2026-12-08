@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 
 import { setupTestDatabase } from '@test-helpers/db'
+import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -11,9 +12,24 @@ import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { canvasTable } from '@data/db/schemas/canvas'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
-import { canvasService } from '@main/services/CanvasService'
-import { createEmptyCanvasDocument, parseCanvasDocument, serializeCanvasDocument } from '@shared/types/canvas'
+import { canvasService, forEachWithConcurrency, MEDIA_VALIDATION_CONCURRENCY } from '@main/services/CanvasService'
+import { setCanvasTelemetrySampleRate } from '@main/services/CanvasTelemetryService'
+import type { CanvasPatchOperation } from '@shared/types/canvas'
+import {
+  CANVAS_SCHEMA_VERSION,
+  createEmptyCanvasDocument,
+  MAX_OPS_PER_PATCH,
+  parseCanvasDocument,
+  serializeCanvasDocument
+} from '@shared/types/canvas'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
+
+/** Telemetry payloads logged so far, in emission order. */
+function canvasTelemetryEvents(): Record<string, unknown>[] {
+  return mockMainLoggerService.debug.mock.calls
+    .filter(([message]) => message === 'canvas_telemetry')
+    .map(([, payload]) => payload as Record<string, unknown>)
+}
 
 describe('CanvasService', () => {
   setupTestDatabase()
@@ -664,5 +680,400 @@ describe('CanvasService agent insertion', () => {
         items: [{ id: 'note', type: 'text', content: 'Result' }]
       })
     ).rejects.toMatchObject({ code: 'CANVAS_REVISION_CONFLICT' })
+  })
+})
+
+describe('CanvasService batched patches', () => {
+  setupTestDatabase()
+
+  let workspacePath: string
+  let workspace: ReturnType<typeof agentWorkspaceService.findOrCreateByPath>
+  const broadcast = vi.mocked(application.get('IpcApiService').broadcast)
+
+  beforeEach(async () => {
+    workspacePath = await mkdtemp(path.join(tmpdir(), 'cherry-canvas-batch-'))
+    workspace = agentWorkspaceService.findOrCreateByPath(workspacePath, { name: 'Batch test' })
+    broadcast.mockClear()
+  })
+
+  afterEach(async () => {
+    await rm(workspacePath, { recursive: true, force: true })
+  })
+
+  const rectangle = (id: string, x: number): CanvasPatchOperation => ({
+    op: 'add',
+    item: { id, type: 'rectangle', x, y: 20, width: 100, height: 80 }
+  })
+
+  it('applies every batch in one commit and announces the change once', async () => {
+    const created = await canvasService.create(AbsoluteFilePathSchema.parse(workspacePath))
+    broadcast.mockClear()
+
+    const result = await canvasService.applyPatchBatch(created.workspacePath, created.relativePath, 0, [
+      [rectangle('a', 20), rectangle('b', 200)],
+      [rectangle('c', 400), { op: 'update', id: 'a', patch: { x: 40 } }]
+    ])
+
+    // Each batch bumps the revision, but the file is written once.
+    expect(result.revision).toBe(2)
+    expect(result.document.items.map((item) => item.id)).toEqual(['a', 'b', 'c'])
+    expect(result.document.items[0]).toMatchObject({ id: 'a', x: 40 })
+
+    const stored = parseCanvasDocument(await readFile(created.absolutePath, 'utf8'))
+    expect(stored.ok).toBe(true)
+    if (!stored.ok) return
+    expect(stored.document.revision).toBe(2)
+    expect(stored.document.items.map((item) => item.id)).toEqual(['a', 'b', 'c'])
+    expect(canvasService.list(workspace.id)[0]).toMatchObject({ revision: 2, itemCount: 3 })
+    expect(broadcast).toHaveBeenCalledExactlyOnceWith(
+      'canvas.changed',
+      expect.objectContaining({ source: 'agent', revision: 2 })
+    )
+  })
+
+  it('rejects a batch above the per-batch operation limit without touching the canvas', async () => {
+    const created = await canvasService.create(AbsoluteFilePathSchema.parse(workspacePath))
+    broadcast.mockClear()
+    const before = await readFile(created.absolutePath, 'utf8')
+    const oversize: CanvasPatchOperation[] = Array.from({ length: MAX_OPS_PER_PATCH + 1 }, (_, index) => ({
+      op: 'add',
+      item: { id: `bulk-${index}`, type: 'rectangle', x: 0, y: 0, width: 10, height: 10 }
+    }))
+
+    await expect(
+      canvasService.applyPatchBatch(created.workspacePath, created.relativePath, 0, [oversize])
+    ).rejects.toMatchObject({ code: 'CANVAS_INVALID_PATCH' })
+
+    expect(await readFile(created.absolutePath, 'utf8')).toBe(before)
+    expect(canvasService.list(workspace.id)[0]).toMatchObject({ revision: 0, itemCount: 0 })
+    expect(broadcast).not.toHaveBeenCalled()
+  })
+
+  it('rejects an empty batch list before it reaches the write queue', async () => {
+    const created = await canvasService.create(AbsoluteFilePathSchema.parse(workspacePath))
+
+    await expect(
+      canvasService.applyPatchBatch(created.workspacePath, created.relativePath, 0, [])
+    ).rejects.toMatchObject({ code: 'CANVAS_INVALID_PATCH' })
+    await expect(
+      canvasService.applyPatchBatch(created.workspacePath, created.relativePath, 0, [[]])
+    ).rejects.toMatchObject({ code: 'CANVAS_INVALID_PATCH' })
+  })
+
+  it('writes nothing when a later batch fails', async () => {
+    const created = await canvasService.create(AbsoluteFilePathSchema.parse(workspacePath))
+    broadcast.mockClear()
+    const before = await readFile(created.absolutePath, 'utf8')
+
+    // The second batch adds an id the first one already produced: the whole call
+    // has to fail, so the first batch must not survive on disk.
+    await expect(
+      canvasService.applyPatchBatch(created.workspacePath, created.relativePath, 0, [
+        [rectangle('kept', 20)],
+        [rectangle('kept', 200)]
+      ])
+    ).rejects.toMatchObject({ code: 'CANVAS_INVALID_PATCH' })
+
+    expect(await readFile(created.absolutePath, 'utf8')).toBe(before)
+    expect(canvasService.list(workspace.id)[0]).toMatchObject({ revision: 0, itemCount: 0 })
+    expect(broadcast).not.toHaveBeenCalled()
+  })
+
+  it('shares one write queue with single patches, so a racing writer conflicts', async () => {
+    const created = await canvasService.create(AbsoluteFilePathSchema.parse(workspacePath))
+    broadcast.mockClear()
+
+    const results = await Promise.allSettled([
+      canvasService.applyPatchBatch(created.workspacePath, created.relativePath, 0, [
+        [rectangle('batch-first', 20)],
+        [rectangle('batch-second', 200)]
+      ]),
+      canvasService.applyPatch(
+        {
+          workspacePath: created.workspacePath,
+          relativePath: created.relativePath,
+          baseRevision: 0,
+          operations: [rectangle('single', 400)]
+        },
+        'ui'
+      )
+    ])
+
+    expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1)
+    const rejected = results.filter<PromiseRejectedResult>((result) => result.status === 'rejected')
+    expect(rejected).toHaveLength(1)
+    expect(rejected[0].reason?.code).toBe('CANVAS_REVISION_CONFLICT')
+
+    const winner =
+      results[0].status === 'fulfilled' ? results[0].value : (results[1] as PromiseFulfilledResult<any>).value
+    const stored = parseCanvasDocument(await readFile(created.absolutePath, 'utf8'))
+    expect(stored.ok).toBe(true)
+    if (!stored.ok) return
+    // The bytes on disk are exactly the winner's document: no lost update and no
+    // interleaved halves of two commits.
+    expect(stored.document.revision).toBe(winner.revision)
+    expect(stored.document.items.map((item: { id: string }) => item.id)).toEqual(
+      winner.document.items.map((item: { id: string }) => item.id)
+    )
+    expect(canvasService.list(workspace.id)[0]).toMatchObject({ revision: winner.revision })
+    expect(broadcast).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('CanvasService schema v2 write path', () => {
+  setupTestDatabase()
+
+  let workspacePath: string
+
+  beforeEach(async () => {
+    workspacePath = await mkdtemp(path.join(tmpdir(), 'cherry-canvas-v2-'))
+    agentWorkspaceService.findOrCreateByPath(workspacePath, { name: 'V2 test' })
+  })
+
+  afterEach(async () => {
+    await rm(workspacePath, { recursive: true, force: true })
+  })
+
+  it('persists appearance and media segments through a reopen', async () => {
+    const created = await canvasService.create(AbsoluteFilePathSchema.parse(workspacePath))
+    await mkdir(path.join(workspacePath, '.canvas-assets'), { recursive: true })
+    await writeFile(path.join(workspacePath, '.canvas-assets', 'clip.mp3'), 'audio')
+
+    const patched = await canvasService.applyPatch(
+      {
+        workspacePath: created.workspacePath,
+        relativePath: created.relativePath,
+        baseRevision: 0,
+        operations: [
+          {
+            op: 'add',
+            item: {
+              id: 'start',
+              type: 'node',
+              variant: 'flowchart',
+              shape: 'rounded',
+              text: 'Start',
+              x: 20,
+              y: 20,
+              width: 200,
+              height: 80,
+              appearance: {
+                fill: '#ff0000',
+                stroke: '#000000',
+                strokeWidth: 2,
+                fontSize: 14,
+                fontColor: '#111111',
+                opacity: 0.8
+              }
+            }
+          },
+          {
+            op: 'add',
+            item: {
+              id: 'clip',
+              type: 'audio',
+              relativePath: '.canvas-assets/clip.mp3',
+              title: 'Intro',
+              x: 20,
+              y: 200,
+              width: 300,
+              height: 88,
+              segments: [{ start: 0, end: 1.5, label: 'intro' }]
+            }
+          },
+          { op: 'add', item: { id: 'end', type: 'rectangle', x: 400, y: 20, width: 100, height: 80 } },
+          { op: 'add', item: { id: 'edge', type: 'connector', fromId: 'start', toId: 'end', style: 'arrow' } }
+        ]
+      },
+      'ui'
+    )
+
+    expect(patched.document.schemaVersion).toBe(CANVAS_SCHEMA_VERSION)
+    const reopened = await canvasService.open(created.workspacePath, created.relativePath)
+    expect(reopened.document.items).toEqual([
+      expect.objectContaining({
+        id: 'start',
+        appearance: {
+          fill: '#ff0000',
+          stroke: '#000000',
+          strokeWidth: 2,
+          fontSize: 14,
+          fontColor: '#111111',
+          opacity: 0.8
+        }
+      }),
+      expect.objectContaining({ id: 'clip', segments: [{ start: 0, end: 1.5, label: 'intro' }] }),
+      expect.objectContaining({ id: 'end' }),
+      // A connector may point at any positioned item, not only at diagram nodes.
+      expect.objectContaining({ id: 'edge', fromId: 'start', toId: 'end' })
+    ])
+
+    // Appearance is editable in place and survives another round trip.
+    const restyled = await canvasService.applyPatch(
+      {
+        workspacePath: created.workspacePath,
+        relativePath: created.relativePath,
+        baseRevision: 1,
+        operations: [{ op: 'update', id: 'start', patch: { appearance: { fill: '#00ff00' } } }]
+      },
+      'ui'
+    )
+    expect(restyled.document.items[0]).toMatchObject({ appearance: { fill: '#00ff00' } })
+  })
+})
+
+describe('CanvasService media reference gate', () => {
+  setupTestDatabase()
+
+  let workspacePath: string
+  let workspace: ReturnType<typeof agentWorkspaceService.findOrCreateByPath>
+
+  beforeEach(async () => {
+    workspacePath = await mkdtemp(path.join(tmpdir(), 'cherry-canvas-media-'))
+    workspace = agentWorkspaceService.findOrCreateByPath(workspacePath, { name: 'Media gate test' })
+  })
+
+  afterEach(async () => {
+    await rm(workspacePath, { recursive: true, force: true })
+  })
+
+  it('keeps at most MEDIA_VALIDATION_CONCURRENCY lookups in flight', async () => {
+    let inFlight = 0
+    let peak = 0
+    const visited: number[] = []
+
+    await forEachWithConcurrency([...Array(40).keys()], MEDIA_VALIDATION_CONCURRENCY, async (index) => {
+      inFlight += 1
+      peak = Math.max(peak, inFlight)
+      await new Promise((resolve) => setTimeout(resolve, 1))
+      visited.push(index)
+      inFlight -= 1
+    })
+
+    expect(peak).toBe(MEDIA_VALIDATION_CONCURRENCY)
+    expect(visited.sort((left, right) => left - right)).toEqual([...Array(40).keys()])
+  })
+
+  it('surfaces a failure from the bounded run instead of leaking a rejection', async () => {
+    const visited: number[] = []
+
+    await expect(
+      forEachWithConcurrency([0, 1, 2, 3, 4], 2, async (index) => {
+        visited.push(index)
+        if (index === 1) throw new Error('boom')
+      })
+    ).rejects.toThrow('boom')
+    expect(visited).toContain(1)
+  })
+
+  it('validates many assets in bounded windows and still fails the whole write on one bad path', async () => {
+    const created = await canvasService.create(AbsoluteFilePathSchema.parse(workspacePath))
+    await mkdir(path.join(workspacePath, '.canvas-assets'), { recursive: true })
+    const names = Array.from({ length: 12 }, (_, index) => `asset-${index}.png`)
+    await Promise.all(
+      names.map((name) => writeFile(path.join(workspacePath, '.canvas-assets', name), Buffer.from([137, 80, 78, 71])))
+    )
+    const image = (id: string, relativePath: string, x: number, y: number): CanvasPatchOperation => ({
+      op: 'add',
+      item: { id, type: 'image', relativePath, x, y, width: 100, height: 100 }
+    })
+    const valid = names.map((name, index) =>
+      image(`asset-${index}`, `.canvas-assets/${name}`, (index % 6) * 120, index < 6 ? 20 : 200)
+    )
+
+    await expect(
+      canvasService.applyPatchBatch(created.workspacePath, created.relativePath, 0, [
+        [...valid, image('missing', '.canvas-assets/missing.png', 0, 400)]
+      ])
+    ).rejects.toMatchObject({ code: 'CANVAS_IMAGE_INVALID' })
+    expect(canvasService.list(workspace.id)[0]).toMatchObject({ revision: 0, itemCount: 0 })
+
+    // The same assets without the broken reference commit normally.
+    const committed = await canvasService.applyPatchBatch(created.workspacePath, created.relativePath, 0, [valid])
+    expect(committed.document.items).toHaveLength(12)
+  })
+})
+
+describe('CanvasService telemetry', () => {
+  setupTestDatabase()
+
+  let workspacePath: string
+
+  beforeEach(async () => {
+    workspacePath = await mkdtemp(path.join(tmpdir(), 'cherry-canvas-telemetry-'))
+    agentWorkspaceService.findOrCreateByPath(workspacePath, { name: 'Telemetry test' })
+    mockMainLoggerService.debug.mockClear()
+    setCanvasTelemetrySampleRate(1)
+  })
+
+  afterEach(async () => {
+    await rm(workspacePath, { recursive: true, force: true })
+  })
+
+  it('records create, open, patch and import as metrics only', async () => {
+    const created = await canvasService.create(AbsoluteFilePathSchema.parse(workspacePath))
+    await canvasService.open(created.workspacePath, created.relativePath)
+    await canvasService.applyPatch(
+      {
+        workspacePath: created.workspacePath,
+        relativePath: created.relativePath,
+        baseRevision: 0,
+        operations: [{ op: 'add', item: { id: 'shape', type: 'rectangle', x: 20, y: 20, width: 100, height: 80 } }]
+      },
+      'agent'
+    )
+    const sourcePath = AbsoluteFilePathSchema.parse(path.join(tmpdir(), `canvas-telemetry-${crypto.randomUUID()}.png`))
+    await writeFile(sourcePath, Buffer.from([137, 80, 78, 71]))
+    try {
+      await canvasService.importImage(AbsoluteFilePathSchema.parse(workspacePath), sourcePath)
+    } finally {
+      await rm(sourcePath, { force: true })
+    }
+
+    const events = canvasTelemetryEvents()
+    expect(events.map((payload) => payload.event)).toEqual(['create', 'open', 'patch', 'import'])
+    expect(events[1]).toMatchObject({ itemCount: 0 })
+    expect(events[2]).toMatchObject({ itemCount: 1, opCount: 1 })
+    expect(events[3]).toMatchObject({ format: 'image' })
+    for (const payload of events) {
+      expect(payload).not.toHaveProperty('absolutePath')
+      expect(payload).not.toHaveProperty('relativePath')
+      expect(payload).not.toHaveProperty('title')
+      expect(JSON.stringify(payload)).not.toContain(workspacePath)
+    }
+  })
+
+  it('records a revision conflict and a rejected document, never the path', async () => {
+    const created = await canvasService.create(AbsoluteFilePathSchema.parse(workspacePath))
+    await canvasService.applyPatch(
+      {
+        workspacePath: created.workspacePath,
+        relativePath: created.relativePath,
+        baseRevision: 0,
+        operations: [{ op: 'add', item: { id: 'shape', type: 'rectangle', x: 20, y: 20, width: 100, height: 80 } }]
+      },
+      'agent'
+    )
+    await expect(
+      canvasService.applyPatch(
+        {
+          workspacePath: created.workspacePath,
+          relativePath: created.relativePath,
+          baseRevision: 0,
+          operations: [{ op: 'add', item: { id: 'late', type: 'rectangle', x: 200, y: 20, width: 100, height: 80 } }]
+        },
+        'agent'
+      )
+    ).rejects.toMatchObject({ code: 'CANVAS_REVISION_CONFLICT' })
+    await expect(
+      canvasService.assertWritableCanvasContent(
+        AbsoluteFilePathSchema.parse(path.join(workspacePath, 'broken.canvas.json')),
+        '{'
+      )
+    ).rejects.toMatchObject({ code: 'CANVAS_INVALID_DOCUMENT' })
+
+    const events = canvasTelemetryEvents()
+    expect(events.map((payload) => payload.event)).toEqual(['create', 'patch', 'conflict', 'invalid_document'])
+    expect(JSON.stringify(events)).not.toContain('broken.canvas.json')
   })
 })

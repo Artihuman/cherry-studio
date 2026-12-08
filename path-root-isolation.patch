@@ -1,0 +1,879 @@
+diff --git a/src/main/core/paths/README.md b/src/main/core/paths/README.md
+index 5736e10d..2476d4c8 100644
+--- a/src/main/core/paths/README.md
++++ b/src/main/core/paths/README.md
+@@ -23,11 +23,43 @@ application.getPath('invalid.key')
+ | File | Role |
+ |------|------|
+ | `constants.ts` | Earliest path constants (`CHERRY_HOME`, `BOOT_CONFIG_PATH`, `LOGS_DIR`) and dev-profile isolation — used before the registry exists; imported directly by the pre-registry bootstrappers (`LoggerService`, `BootConfigService`) |
++| `dataRoot.ts` | Resolves the install's **data root** (portable launcher folder or `.portable` marker), derives `cherry-home` from it, and redirects Electron's `temp` / `crashDumps` / `logs` before `constants.ts` captures them |
+ | `legacyProfilePaths.ts` | Resolves read-only probe paths within a recorded legacy profile, including custom directories outside the active userData root |
+ | `pathRegistry.ts` | `buildPathRegistry()` + `shouldAutoEnsure` + `PathKey` / `PathMap` types. Imported directly by `Application.ts`. ESLint-enforced key format |
+ 
+ **No barrel.** The module's public access point is `application.getPath()`, not an `index.ts` — its files are independent building blocks imported directly by their specific consumers (per [Naming §6.4](../../../../docs/dev/references/architecture/naming-conventions.md): a directory that merely aggregates independent sub-modules gets no barrel).
+ 
++## Data Root (portable / non-system-drive installs)
++
++A packaged launch may adopt a **data root**: one directory outside the system drive that holds everything Cherry writes. It is opted into in exactly two ways, and both produce the same layout:
++
++| Opt-in | Who sets it | Why |
++|--------|-------------|-----|
++| `PORTABLE_EXECUTABLE_DIR` | electron-builder's portable launcher | The launcher unpacks the app to a fresh `%TEMP%` folder each run, so `app.getPath('exe')` is not a stable anchor; only the launcher folder is durable |
++| `.portable` file next to the executable | A zip/dir install extracted to another drive | Such an install has no launch-time env var, yet it must not keep writing the profile and model caches to `C:` |
++
++```
++<data root>/
++├── cherry-home/   # CHERRY_HOME: OVMS models, MCP config, Toolchain, uv cache
++├── data/          # Electron userData: sqlite, Files, KnowledgeBase, Chromium state
++├── logs/          # Electron logs (setAppLogsPath)
++├── temp/          # Electron temp + TEMP for Cherry-spawned child processes
++└── crash/         # crashDumps
++```
++
++Adoption rules (`dataRoot.ts`), in order:
++
++1. `PORTABLE_EXECUTABLE_DIR`, when absolute and writable, always wins — existing portable installs keep their layout. Relative values are ignored.
++2. A `.portable` marker wins on a machine **without** `~/.cherrystudio`, or when `<marker>/cherry-home` already exists (the user moved the profile there deliberately).
++3. A `.portable` marker is **ignored** on a machine that already has `~/.cherrystudio`, because adopting it would point Cherry at an empty profile — indistinguishable from data loss. Moving the profile first opts in.
++4. Writability is probed by materialising `logs`/`temp`/`crash`, not by `accessSync` on the root alone: a locked USB stick reports a writable directory but fails on the first create. A rejected root falls back to the platform defaults rather than crashing at launch; `DATA_ROOT_REQUESTED_DIR` / `DATA_ROOT_BLOCKED_BY_LEGACY_PROFILE` record why.
++
++`DATA_ROOT` is `undefined` for unpackaged runs (dev keeps its own isolation) and for packaged installs with neither opt-in. Never assume it is defined; consumers that need it must handle absence.
++
++Because `CHERRY_HOME` now derives from the data root, `cherry-home` and `data` are siblings. Relocating one without the other leaves model caches on the old drive — any future migration UI must move both.
++
++Child processes do **not** inherit the developer's `%TEMP%`: `binaryEnv.getManagedTempEnv()` points `TEMP`/`TMP`/`TMPDIR` at `app.temp`, so `mise`, `npm`, `uv` and downloaded runtimes unpack inside the data root. `HOME`/`XDG_*` stay untouched on purpose — CLI login state is machine-bound and moving it would break authenticated tools.
++
+ ## Top-Level Namespaces
+ 
+ | Namespace | Ownership | Examples |
+diff --git a/src/main/core/paths/__tests__/constants.test.ts b/src/main/core/paths/__tests__/constants.test.ts
+index 248e994b..274945bc 100644
+--- a/src/main/core/paths/__tests__/constants.test.ts
++++ b/src/main/core/paths/__tests__/constants.test.ts
+@@ -25,25 +25,49 @@ function stubPlatform(platform: NodeJS.Platform) {
+ 
+ function stubElectron({
+   isPackaged = false,
+-  userData = DEFAULT_USER_DATA
++  userData = DEFAULT_USER_DATA,
++  exe = '/mock/CherryStudio.exe'
+ }: {
+   isPackaged?: boolean
+   userData?: string
++  exe?: string
+ } = {}) {
+   const state = { logs: DEFAULT_LOGS }
+   const setAppLogsPath = vi.fn((p: string) => {
+     state.logs = p
+   })
++  const setPath = vi.fn()
+   const getPath = vi.fn((key: string) => {
+     if (key === 'logs') return state.logs
+     if (key === 'userData') return userData
++    if (key === 'exe') return exe
+     return '/mock/unknown'
+   })
+   vi.doMock('electron', () => ({
+     __esModule: true,
+-    app: { isPackaged, getPath, setAppLogsPath }
++    app: { isPackaged, getPath, setAppLogsPath, setPath }
+   }))
+-  return { setAppLogsPath, getPath }
++  return { setAppLogsPath, getPath, setPath }
++}
++
++/**
++ * dataRoot.ts probes writability by materialising directories and looks for the
++ * `.portable` marker / legacy profile with `existsSync`, so both need a
++ * controllable `node:fs` — otherwise the resolver would create real folders (or
++ * see the developer's own `~/.cherrystudio`) for whatever path the test stubs.
++ */
++function stubFs({ writable = true, existing = [] }: { writable?: boolean; existing?: string[] } = {}) {
++  const mkdirSync = vi.fn()
++  const accessSync = vi.fn(() => {
++    if (!writable) throw new Error('EACCES: permission denied')
++  })
++  const existsSync = vi.fn((p: string) => existing.includes(p))
++  const constants = { R_OK: 4, W_OK: 2, X_OK: 1 }
++  vi.doMock('node:fs', () => {
++    const fsMock = { mkdirSync, accessSync, existsSync, constants }
++    return { ...fsMock, default: fsMock }
++  })
++  return { mkdirSync, accessSync, existsSync }
+ }
+ 
+ // Stubbing process.platform does not switch the already-loaded `node:path`
+@@ -220,3 +244,168 @@ describe('CS_DEV_PROFILE_ROOT validation', () => {
+     expect(LOGS_DIR).toBe(`${DEFAULT_LOGS}DevQuito`)
+   })
+ })
++
++// A portable install must not write to the system drive: every Cherry-owned
++// writable directory has to follow the launcher's folder, which is the only
++// stable anchor (electron-builder unpacks to a fresh $PLUGINSDIR each launch).
++describe('portable builds', () => {
++  const PORTABLE_DIR = 'D:\\PortableApps\\CherryStudio'
++  const ROOT = path.win32.normalize(PORTABLE_DIR)
++
++  it('keeps Cherry home, logs, temp and crash dumps beside the launcher', async () => {
++    stubPlatform('win32')
++    stubWin32Path()
++    vi.stubEnv('PORTABLE_EXECUTABLE_DIR', PORTABLE_DIR)
++    const { setAppLogsPath, setPath } = stubElectron({ isPackaged: true })
++    stubFs()
++
++    const { BOOT_CONFIG_PATH, CHERRY_HOME, LOGS_DIR } = await loadConstants()
++    vi.doUnmock('node:path')
++
++    expect(CHERRY_HOME).toBe(path.win32.join(ROOT, 'cherry-home'))
++    expect(BOOT_CONFIG_PATH).toBe(path.win32.join(ROOT, 'cherry-home', 'boot-config.json'))
++    expect(LOGS_DIR).toBe(path.win32.join(ROOT, 'logs'))
++    expect(setAppLogsPath).toHaveBeenCalledWith(path.win32.join(ROOT, 'logs'))
++    expect(setPath).toHaveBeenCalledWith('temp', path.win32.join(ROOT, 'temp'))
++    expect(setPath).toHaveBeenCalledWith('crashDumps', path.win32.join(ROOT, 'crash'))
++  })
++
++  it('creates the redirected directories before Electron is told about them', async () => {
++    stubPlatform('win32')
++    stubWin32Path()
++    vi.stubEnv('PORTABLE_EXECUTABLE_DIR', PORTABLE_DIR)
++    stubElectron({ isPackaged: true })
++    const { mkdirSync } = stubFs()
++
++    await loadConstants()
++    vi.doUnmock('node:path')
++
++    // app.setPath() throws for a directory that does not exist, so every
++    // redirected path has to be materialised first.
++    for (const sub of ['logs', 'temp', 'crash']) {
++      expect(mkdirSync).toHaveBeenCalledWith(path.win32.join(ROOT, sub), { recursive: true })
++    }
++  })
++
++  // A locked USB stick reports the folder as present but rejects every create.
++  // Crashing on launch would be worse than landing on C:, but the user has to
++  // be able to find out why.
++  it('falls back to the platform defaults when the portable folder is not writable', async () => {
++    stubPlatform('win32')
++    stubWin32Path()
++    vi.stubEnv('PORTABLE_EXECUTABLE_DIR', PORTABLE_DIR)
++    const { setAppLogsPath, setPath } = stubElectron({ isPackaged: true })
++    stubFs({ writable: false })
++
++    const { CHERRY_HOME, LOGS_DIR } = await loadConstants()
++    vi.doUnmock('node:path')
++
++    expect(CHERRY_HOME).toBe(path.win32.join(os.homedir(), '.cherrystudio'))
++    expect(LOGS_DIR).toBe(DEFAULT_LOGS)
++    expect(setAppLogsPath).not.toHaveBeenCalled()
++    expect(setPath).not.toHaveBeenCalled()
++  })
++
++  it('ignores a relative PORTABLE_EXECUTABLE_DIR', async () => {
++    stubPlatform('win32')
++    stubWin32Path()
++    vi.stubEnv('PORTABLE_EXECUTABLE_DIR', 'PortableApps/CherryStudio')
++    const { setPath } = stubElectron({ isPackaged: true })
++    stubFs()
++
++    const { CHERRY_HOME } = await loadConstants()
++    vi.doUnmock('node:path')
++
++    expect(CHERRY_HOME).toBe(path.win32.join(os.homedir(), '.cherrystudio'))
++    expect(setPath).not.toHaveBeenCalled()
++  })
++
++  it('a packaged Windows install without the env var is left untouched', async () => {
++    stubPlatform('win32')
++    const { setAppLogsPath, setPath } = stubElectron({ isPackaged: true })
++    stubFs()
++
++    const { CHERRY_HOME, LOGS_DIR } = await loadConstants()
++
++    expect(CHERRY_HOME).toBe(path.join(os.homedir(), '.cherrystudio'))
++    expect(LOGS_DIR).toBe(DEFAULT_LOGS)
++    expect(setAppLogsPath).not.toHaveBeenCalled()
++    expect(setPath).not.toHaveBeenCalled()
++  })
++})
++
++// The env var only exists for electron-builder's launcher. A zip/dir install
++// extracted to D: has no such variable, so without an explicit marker it would
++// happily keep writing its profile and model caches to C:.
++describe('data root marker (.portable)', () => {
++  const INSTALL_DIR = 'D:\\CherryApps\\CherryStudio'
++  const EXE = path.win32.join(INSTALL_DIR, 'Cherry Studio.exe')
++  const MARKER = path.win32.join(INSTALL_DIR, '.portable')
++  const LEGACY_HOME = path.win32.join(os.homedir(), '.cherrystudio')
++
++  it('adopts the marker folder: home, logs, temp, crash all stay beside the install', async () => {
++    stubPlatform('win32')
++    stubWin32Path()
++    const { setAppLogsPath, setPath } = stubElectron({ isPackaged: true, exe: EXE })
++    stubFs({ existing: [MARKER] })
++
++    const { CHERRY_HOME, LOGS_DIR } = await loadConstants()
++    vi.doUnmock('node:path')
++
++    expect(CHERRY_HOME).toBe(path.win32.join(INSTALL_DIR, 'cherry-home'))
++    expect(LOGS_DIR).toBe(path.win32.join(INSTALL_DIR, 'logs'))
++    expect(setAppLogsPath).toHaveBeenCalledWith(path.win32.join(INSTALL_DIR, 'logs'))
++    expect(setPath).toHaveBeenCalledWith('temp', path.win32.join(INSTALL_DIR, 'temp'))
++    expect(setPath).toHaveBeenCalledWith('crashDumps', path.win32.join(INSTALL_DIR, 'crash'))
++  })
++
++  // The dangerous case: an existing user double-clicks a zip extracted to D:.
++  // Adopting the marker would point Cherry at an empty profile and look exactly
++  // like all chats/models were deleted.
++  it('ignores the marker when this machine already has a system-drive profile', async () => {
++    stubPlatform('win32')
++    stubWin32Path()
++    const { setAppLogsPath, setPath } = stubElectron({ isPackaged: true, exe: EXE })
++    stubFs({ existing: [MARKER, LEGACY_HOME] })
++
++    const { CHERRY_HOME, LOGS_DIR } = await loadConstants()
++    vi.doUnmock('node:path')
++
++    expect(CHERRY_HOME).toBe(LEGACY_HOME)
++    expect(LOGS_DIR).toBe(DEFAULT_LOGS)
++    expect(setAppLogsPath).not.toHaveBeenCalled()
++    expect(setPath).not.toHaveBeenCalled()
++  })
++
++  // Opting in = moving the profile first. Once `<marker>/cherry-home` exists the
++  // user has clearly decided where the data lives, so the legacy folder must not
++  // keep vetoing it.
++  it('adopts the marker when its cherry-home already exists', async () => {
++    stubPlatform('win32')
++    stubWin32Path()
++    const { setAppLogsPath } = stubElectron({ isPackaged: true, exe: EXE })
++    stubFs({ existing: [MARKER, LEGACY_HOME, path.win32.join(INSTALL_DIR, 'cherry-home')] })
++
++    const { CHERRY_HOME, LOGS_DIR } = await loadConstants()
++    vi.doUnmock('node:path')
++
++    expect(CHERRY_HOME).toBe(path.win32.join(INSTALL_DIR, 'cherry-home'))
++    expect(LOGS_DIR).toBe(path.win32.join(INSTALL_DIR, 'logs'))
++    expect(setAppLogsPath).toHaveBeenCalledWith(path.win32.join(INSTALL_DIR, 'logs'))
++  })
++
++  it('falls back to the platform defaults when the marker folder is read-only', async () => {
++    stubPlatform('win32')
++    stubWin32Path()
++    const { setAppLogsPath, setPath } = stubElectron({ isPackaged: true, exe: EXE })
++    stubFs({ writable: false, existing: [MARKER] })
++
++    const { CHERRY_HOME, LOGS_DIR } = await loadConstants()
++    vi.doUnmock('node:path')
++
++    expect(CHERRY_HOME).toBe(LEGACY_HOME)
++    expect(LOGS_DIR).toBe(DEFAULT_LOGS)
++    expect(setAppLogsPath).not.toHaveBeenCalled()
++    expect(setPath).not.toHaveBeenCalled()
++  })
++})
+diff --git a/src/main/core/paths/constants.ts b/src/main/core/paths/constants.ts
+index 1b9755f7..d903bd46 100644
+--- a/src/main/core/paths/constants.ts
++++ b/src/main/core/paths/constants.ts
+@@ -18,6 +18,8 @@ import path from 'node:path'
+ 
+ import { app } from 'electron'
+ 
++import { applyDataRootRedirects, DATA_CHERRY_HOME } from './dataRoot'
++
+ export const CHERRY_HOME_DIRNAME = '.cherrystudio'
+ 
+ function resolveDevProfileRoot(): string | undefined {
+@@ -36,7 +38,9 @@ function resolveDevProfileRoot(): string | undefined {
+ export const DEV_PROFILE_ROOT = resolveDevProfileRoot()
+ export const CHERRY_HOME = DEV_PROFILE_ROOT
+   ? path.join(DEV_PROFILE_ROOT, CHERRY_HOME_DIRNAME)
+-  : path.join(os.homedir(), CHERRY_HOME_DIRNAME)
++  : // A launch that adopted a data root keeps Cherry home beside it; falling back
++    // to `~/.cherrystudio` would put multi-gigabyte model caches (ovms) on C:.
++    (DATA_CHERRY_HOME ?? path.join(os.homedir(), CHERRY_HOME_DIRNAME))
+ export const BOOT_CONFIG_PATH = path.join(CHERRY_HOME, 'boot-config.json')
+ 
+ const DEFAULT_DEV_USER_DATA_SUFFIX = 'Dev'
+@@ -83,6 +87,13 @@ export function resolveDevUserDataPath(): string {
+   return app.getPath('userData') + resolveDevUserDataSuffix()
+ }
+ 
++// Installs that adopted a data root must not touch the system drive. Electron's
++// own writable directories are redirected at the earliest possible point:
++// LOGS_DIR below is the first capture, and `initCrashTelemetry()` starts the
++// crash reporter later in preboot. An explicit dev profile root still wins for
++// logs, because the diversion below runs afterwards.
++applyDataRootRedirects()
++
+ // Divert dev logs BEFORE the app.getPath('logs') call below caches Electron's
+ // default. That default never sees the dev userData suffix — on macOS it
+ // derives from the app *name* (~/Library/Logs/CherryStudio), elsewhere from
+diff --git a/src/main/core/preboot/README.md b/src/main/core/preboot/README.md
+index f2bda3ac..4fcf90c5 100644
+--- a/src/main/core/preboot/README.md
++++ b/src/main/core/preboot/README.md
+@@ -104,9 +104,9 @@ preboot/
+ │                        second instances. Runs after userData resolution so
+ │                        dev instances with different profile roots or
+ │                        userData suffixes use isolated locks.
+-├── userDataLocation.ts  resolves userData (dev profile root, suffix, or
+-│                        BootConfig) and exports the shared isUsableDataDir(p) validator
+-│                        used by legacy profile detection
++├── userDataLocation.ts  resolves userData (data root, dev profile root, suffix,
++│                        or BootConfig) and exports the shared isUsableDataDir(p)
++│                        validator used by legacy profile detection
+ ├── chromiumFlags.ts     Chromium startup flags that must run before
+ │                        app.whenReady()
+ ├── crashTelemetry.ts    crashReporter + process-level error hooks +
+@@ -134,6 +134,28 @@ preboot/
+ The directory is intentionally flat. New domains add a sibling file rather
+ than a subdirectory.
+ 
++### Data root (packaged installs)
++
++Packaged launches may run off a **data root** instead of the system drive:
++`PORTABLE_EXECUTABLE_DIR` (electron-builder launcher) or a `.portable` marker
++file next to the executable. `core/paths/dataRoot.ts` resolves it and every
++Cherry-owned directory derives from it — `cherry-home/`, `data/` (userData),
++`logs/`, `temp/`, `crash/`.
++
++Two consequences that matter here:
++
++- `userDataLocation.ts` sets `userData = <root>/data` **before** the
++  single-instance lock and `initPathRegistry()`, so the whole preboot sequence
++  sees the adopted root. A `BootConfig` `app.user_data_path` entry still wins
++  (an explicit user choice), and a rejected root logs a warning instead of
++  aborting: landing on `C:` is recoverable, refusing to launch is not.
++- The marker is **ignored** when the machine already has `~/.cherrystudio` and
++  `<root>/cherry-home` was never initialised. Adopting it would silently swap
++  the profile for an empty one — the user would read that as data loss. Moving
++  the profile first is the opt-in.
++- Electron's own `temp` / `crashDumps` / `logs` are redirected from
++  `constants.ts` (the earliest capture point), not from a preboot module.
++
+ ### Development profile isolation
+ 
+ Unpackaged development runs never read the BootConfig userData mapping
+diff --git a/src/main/core/preboot/__tests__/userDataLocation.test.ts b/src/main/core/preboot/__tests__/userDataLocation.test.ts
+index 666bd847..eabb0ef9 100644
+--- a/src/main/core/preboot/__tests__/userDataLocation.test.ts
++++ b/src/main/core/preboot/__tests__/userDataLocation.test.ts
+@@ -1,3 +1,4 @@
++import os from 'node:os'
+ import { join, resolve as resolvePath } from 'node:path'
+ 
+ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+@@ -115,7 +116,10 @@ function stubBootConfig(store: BootConfigStore = {}) {
+ }
+ 
+ function stubFs(opts: FsStubOptions = {}) {
+-  const existsSync = vi.fn(opts.existsSyncImpl ?? (() => true))
++  // Default: nothing exists. The data-root resolver probes for a `.portable`
++  // marker and for a legacy profile, so "everything exists" would silently make
++  // every packaged test adopt a marker root.
++  const existsSync = vi.fn(opts.existsSyncImpl ?? (() => false))
+   const accessSync = vi.fn(opts.accessSyncImpl ?? (() => undefined))
+   const mkdirSync = vi.fn()
+   // isUsableDataDir() gates on statSync().isDirectory(); default to a directory.
+@@ -323,10 +327,14 @@ describe('resolveUserDataLocation', () => {
+       const { resolveUserDataLocation } = await loadModule()
+       resolveUserDataLocation()
+ 
+-      expect(mkdirSync).toHaveBeenCalledWith('/private/tmp/cherry-profile/userData', { recursive: true })
+-      expect(mkdirSync).toHaveBeenCalledWith('/private/tmp/cherry-profile/home/temp', { recursive: true })
+-      expect(setPathMock).toHaveBeenCalledWith('temp', '/private/tmp/cherry-profile/home/temp')
+-      expect(setPathMock).toHaveBeenCalledWith('userData', '/private/tmp/cherry-profile/userData')
++      // Built with path.join, not written as POSIX literals: the module
++      // normalises the profile root, so on Windows the same input yields
++      // backslash-separated paths.
++      const profileRoot = join('/private/tmp/cherry-profile')
++      expect(mkdirSync).toHaveBeenCalledWith(join(profileRoot, 'userData'), { recursive: true })
++      expect(mkdirSync).toHaveBeenCalledWith(join(profileRoot, 'home', 'temp'), { recursive: true })
++      expect(setPathMock).toHaveBeenCalledWith('temp', join(profileRoot, 'home', 'temp'))
++      expect(setPathMock).toHaveBeenCalledWith('userData', join(profileRoot, 'userData'))
+       expect(bootConfigGetMock).not.toHaveBeenCalled()
+     })
+ 
+@@ -346,7 +354,9 @@ describe('resolveUserDataLocation', () => {
+       stubConstants({ isLinux: false, isWin: false, isPortable: false })
+       stubElectron({ exePath: resolvePath('/mock/exe') })
+       stubBootConfig({ 'app.user_data_path': { [resolvePath('/mock/exe')]: resolvePath('/custom/data') } })
+-      stubFs({ existsSyncImpl: () => true, accessSyncImpl: () => undefined })
++      // Precise on purpose: a blanket "everything exists" would also fake a
++      // `.portable` marker, and constants.ts would then add its own redirects.
++      stubFs({ existsSyncImpl: (p) => p === resolvePath('/custom/data'), accessSyncImpl: () => undefined })
+       const { resolveUserDataLocation } = await loadModule()
+       resolveUserDataLocation()
+       expect(setPathMock).toHaveBeenCalledWith('userData', resolvePath('/custom/data'))
+@@ -411,7 +421,76 @@ describe('resolveUserDataLocation', () => {
+       const { resolveUserDataLocation } = await loadModule()
+       resolveUserDataLocation()
+       expect(setPathMock).toHaveBeenCalledWith('userData', join('D:\\PortableApps\\CherryStudio', 'data'))
+-      expect(setPathMock).toHaveBeenCalledTimes(1)
++      // constants.ts redirects temp/crashDumps when it is evaluated, so count
++      // only the userData call this module owns.
++      expect(setPathMock.mock.calls.filter(([name]) => name === 'userData')).toHaveLength(1)
++    })
++
++    it('BootConfig empty + isPortable=true but portable folder unwritable: falls back to the Electron default', async () => {
++      vi.stubEnv('PORTABLE_EXECUTABLE_DIR', 'D:\\PortableApps\\CherryStudio')
++      stubConstants({ isLinux: false, isWin: true, isPortable: true })
++      stubElectron({ exePath: 'D:\\PortableApps\\CherryStudio\\Cherry Studio.exe' })
++      stubBootConfig({ 'app.user_data_path': {} })
++      stubFs({
++        accessSyncImpl: () => {
++          throw new Error('EACCES: permission denied')
++        }
++      })
++      const { resolveUserDataLocation } = await loadModule()
++      resolveUserDataLocation()
++      // No redirect at all: userData, temp and crashDumps all stay on the
++      // Electron defaults rather than failing every write on read-only media.
++      expect(setPathMock).not.toHaveBeenCalled()
++    })
++
++    it('packaged + marker on a system-drive machine: userData lands beside the marker, not on C:', async () => {
++      const root = join('D:\\Apps\\CherryStudio')
++      const marker = join(root, '.portable')
++      stubConstants({ isLinux: false, isWin: true, isPortable: false })
++      stubElectron({ exePath: join(root, 'Cherry Studio.exe') })
++      stubBootConfig({ 'app.user_data_path': {} })
++      const { mkdirSync } = stubFs({ existsSyncImpl: (p) => p === marker })
++
++      const { resolveUserDataLocation } = await loadModule()
++      resolveUserDataLocation()
++
++      const dataPath = join(root, 'data')
++      expect(mkdirSync).toHaveBeenCalledWith(dataPath, { recursive: true })
++      expect(setPathMock).toHaveBeenCalledWith('userData', dataPath)
++    })
++
++    it('packaged + marker but an existing profile on the machine: marker ignored, no silent data switch', async () => {
++      const root = join('D:\\Apps\\CherryStudio')
++      stubConstants({ isLinux: false, isWin: true, isPortable: false })
++      stubElectron({ exePath: join(root, 'Cherry Studio.exe') })
++      stubBootConfig({ 'app.user_data_path': {} })
++      // Legacy profile exists and no cherry-home beside the marker has been
++      // initialised: adopting the marker here would make every existing chat
++      // disappear from the user's point of view.
++      stubFs({
++        existsSyncImpl: (p) => p === join(root, '.portable') || p === join(os.homedir(), '.cherrystudio')
++      })
++
++      const { resolveUserDataLocation } = await loadModule()
++      resolveUserDataLocation()
++
++      expect(setPathMock).not.toHaveBeenCalled()
++    })
++
++    it('packaged + marker whose cherry-home is already initialised: adopted even with a legacy profile', async () => {
++      const root = join('D:\\Apps\\CherryStudio')
++      stubConstants({ isLinux: false, isWin: true, isPortable: false })
++      stubElectron({ exePath: join(root, 'Cherry Studio.exe') })
++      stubBootConfig({ 'app.user_data_path': {} })
++      stubFs({
++        existsSyncImpl: (p) =>
++          p === join(root, '.portable') || p === join(root, 'cherry-home') || p === join(os.homedir(), '.cherrystudio')
++      })
++
++      const { resolveUserDataLocation } = await loadModule()
++      resolveUserDataLocation()
++
++      expect(setPathMock).toHaveBeenCalledWith('userData', join(root, 'data'))
+     })
+ 
+     it('BootConfig empty + non-portable: no-op (falls through to Electron default)', async () => {
+diff --git a/src/main/core/preboot/userDataLocation.ts b/src/main/core/preboot/userDataLocation.ts
+index 3a082e40..51072eda 100644
+--- a/src/main/core/preboot/userDataLocation.ts
++++ b/src/main/core/preboot/userDataLocation.ts
+@@ -5,6 +5,12 @@ import { app } from 'electron'
+ 
+ import { loggerService } from '@logger'
+ import { DEV_PROFILE_ROOT, resolveDevUserDataPath } from '@main/core/paths/constants'
++import {
++  DATA_ROOT,
++  DATA_ROOT_BLOCKED_BY_LEGACY_PROFILE,
++  DATA_ROOT_REQUESTED_DIR,
++  DATA_ROOT_SOURCE
++} from '@main/core/paths/dataRoot'
+ import { isLinux, isPortable, isWin } from '@main/core/platform'
+ import { bootConfigService } from '@main/data/bootConfig'
+ 
+@@ -70,11 +76,26 @@ export function resolveUserDataLocation(): void {
+     return
+   }
+ 
+-  if (isPortable) {
+-    const portableDir = process.env.PORTABLE_EXECUTABLE_DIR
+-    const portablePath = path.join(portableDir || app.getPath('exe'), 'data')
+-    app.setPath('userData', portablePath)
+-    logger.info('userData set for portable build', { portablePath })
++  if (DATA_ROOT) {
++    const dataPath = path.join(DATA_ROOT, 'data')
++    // `app.setPath` rejects a directory that does not exist yet, and the data
++    // root resolver deliberately does not pre-create userData — an empty one
++    // reads as an already-initialised profile.
++    fs.mkdirSync(dataPath, { recursive: true })
++    app.setPath('userData', dataPath)
++    logger.info('userData set from data root', { dataPath, source: DATA_ROOT_SOURCE })
++    return
++  }
++
++  if (DATA_ROOT_REQUESTED_DIR) {
++    // Write-protected media (a locked USB stick, a read-only share), or a marker
++    // that would have replaced an existing system-drive profile: staying on
++    // Electron's default keeps the app usable instead of failing every write —
++    // but the data now lives on the system drive, so say so loudly.
++    logger.warn('Data root is not usable, falling back to system defaults', {
++      requestedDir: DATA_ROOT_REQUESTED_DIR,
++      blockedByLegacyProfile: DATA_ROOT_BLOCKED_BY_LEGACY_PROFILE
++    })
+   }
+ }
+ 
+diff --git a/src/main/services/binaryManager/BinaryManager.ts b/src/main/services/binaryManager/BinaryManager.ts
+index 466ea657..6d366de1 100644
+--- a/src/main/services/binaryManager/BinaryManager.ts
++++ b/src/main/services/binaryManager/BinaryManager.ts
+@@ -2,7 +2,6 @@ import { execFile } from 'node:child_process'
+ import fs from 'node:fs'
+ import fsp from 'node:fs/promises'
+ import { createRequire } from 'node:module'
+-import os from 'node:os'
+ import path from 'node:path'
+ import { promisify } from 'node:util'
+ 
+@@ -22,12 +21,7 @@ import {
+   mergePathSuffixes
+ } from '@main/utils/binaryEnv'
+ import { getBinaryName, isManagedBinaryPath } from '@main/utils/binaryResolver'
+-import {
+-  findAllCommandsInEnv,
+-  findCommandInShellEnv,
+-  findExecutable,
+-  findMiseExecutable
+-} from '@main/utils/commandResolver'
++import { findCommandInShellEnv, findExecutable, findMiseExecutable } from '@main/utils/commandResolver'
+ import { isOutsidePath, isSameOrInside } from '@main/utils/file'
+ import { CHINA_PIP_INDEXES, OFFICIAL_PIP_INDEX, CHINA_NPM_REGISTRY } from '@main/utils/packageRegistry'
+ import { getInteractiveShellEnv, getRawShellEnv, refreshShellEnv } from '@main/utils/shellEnv'
+@@ -1113,7 +1107,17 @@ export class BinaryManager extends BaseService {
+       }
+     }
+ 
+-    return (await findAllCommandsInEnv(binaryName, process.env))[0] ?? null
++    try {
++      const { stdout } = await execFileAsync('which', [binaryName], { encoding: 'utf-8', timeout: 5000 })
++      const systemPath = stdout.trim().split(/\r?\n/)[0]
++      if (systemPath && fs.existsSync(systemPath)) {
++        return systemPath
++      }
++    } catch {
++      // not on PATH
++    }
++
++    return null
+   }
+ 
+   // Intentionally isolates HOME/XDG to prevent mise from reading user-level
+@@ -1296,10 +1300,11 @@ export class BinaryManager extends BaseService {
+     const timeoutMs = opts?.timeoutMs ?? MISE_COMMAND_TIMEOUT_MS
+     const startedAt = Date.now()
+     // cwd is always a throwaway tmp dir so mise never picks up a project-local
+-    // mise.toml from the main process's working directory.
++    // mise.toml from the main process's working directory — and it follows the
++    // data root, so a portable install does not scribble in %TEMP% on C:.
+     try {
+       return await execFileAsync(this.miseBin, args, {
+-        cwd: os.tmpdir(),
++        cwd: application.getPath('app.temp'),
+         env,
+         timeout: timeoutMs,
+         ...(opts?.signal ? { signal: opts.signal, killSignal: 'SIGKILL' as const } : {})
+diff --git a/src/main/services/binaryManager/__tests__/BinaryManager.test.ts b/src/main/services/binaryManager/__tests__/BinaryManager.test.ts
+index 8f86db42..1ca025ca 100644
+--- a/src/main/services/binaryManager/__tests__/BinaryManager.test.ts
++++ b/src/main/services/binaryManager/__tests__/BinaryManager.test.ts
+@@ -106,7 +106,6 @@ vi.mock('@main/utils/shellEnv', () => ({
+ }))
+ 
+ vi.mock('@main/utils/commandResolver', () => ({
+-  findAllCommandsInEnv: vi.fn(async () => []),
+   findCommandInShellEnv: vi.fn(async () => null),
+   findExecutable: vi.fn(() => null),
+   findMiseExecutable: vi.fn(async () => null)
+@@ -119,8 +118,7 @@ vi.mock('node:util', async (importOriginal) => {
+ 
+ const { BinaryManager, validateBinaryToolDefinition } = await import('../BinaryManager')
+ const { application } = await import('@application')
+-const { findAllCommandsInEnv, findCommandInShellEnv, findExecutable, findMiseExecutable } =
+-  await import('@main/utils/commandResolver')
++const { findCommandInShellEnv, findExecutable, findMiseExecutable } = await import('@main/utils/commandResolver')
+ const { regionService } = await import('@main/services/RegionService')
+ const { getInteractiveShellEnv, getRawShellEnv, refreshShellEnv } = await import('@main/utils/shellEnv')
+ const { MockMainCacheServiceUtils } = await import('@test-mocks/main/CacheService')
+@@ -255,15 +253,17 @@ describe('BinaryManager', () => {
+ 
+   it('finds a system mise on PATH when the bundled binary is missing', async () => {
+     const misePath = '/usr/local/bin/mise'
+-    vi.mocked(findAllCommandsInEnv).mockImplementation(async (name) => (name === 'mise' ? [misePath] : []))
++    mockExecFileAsync.mockResolvedValue({ stdout: `${misePath}\n`, stderr: '' })
++    ;(mockFs.existsSync as any).mockImplementation((candidate: string) => candidate === misePath)
+ 
+     const service = new BinaryManager()
+ 
+     await expect((service as any).findMiseBin()).resolves.toBe(misePath)
++    expect(mockExecFileAsync).toHaveBeenCalledWith('which', ['mise'], expect.objectContaining({ timeout: 5000 }))
+   })
+ 
+-  it('reports no mise when the PATH lookup finds nothing', async () => {
+-    vi.mocked(findAllCommandsInEnv).mockResolvedValue([])
++  it('reports no mise when the PATH lookup fails', async () => {
++    mockExecFileAsync.mockRejectedValue(Object.assign(new Error('not found'), { code: 1 }))
+ 
+     const service = new BinaryManager()
+ 
+@@ -3628,7 +3628,7 @@ describe('BinaryManager', () => {
+         '/mock/mise',
+         ['use', '-g', expect.any(String), 'npm:mynpmtool@1.0.0'],
+         expect.objectContaining({
+-          cwd: '/tmp',
++          cwd: '/mock/app.temp',
+           env: {}
+         })
+       )
+@@ -3636,7 +3636,7 @@ describe('BinaryManager', () => {
+         '/mock/mise',
+         ['reshim'],
+         expect.objectContaining({
+-          cwd: '/tmp',
++          cwd: '/mock/app.temp',
+           env: {}
+         })
+       )
+@@ -4211,7 +4211,7 @@ describe('BinaryManager', () => {
+         '/mock/mise',
+         ['which', 'fd'],
+         expect.objectContaining({
+-          cwd: '/tmp',
++          cwd: '/mock/app.temp',
+           env: isolatedEnv
+         })
+       )
+diff --git a/src/main/utils/binaryEnv.ts b/src/main/utils/binaryEnv.ts
+index d3e5378a..49d45294 100644
+--- a/src/main/utils/binaryEnv.ts
++++ b/src/main/utils/binaryEnv.ts
+@@ -84,10 +84,24 @@ export function getBinarySearchDirs(): string[] {
+   return [getBinaryShimsDir(), application.getPath('cherry.bin')]
+ }
+ 
++/**
++ * Temp directory every Cherry-spawned tool must use. Left to the user's `%TEMP%`,
++ * mise/uv/pip unpack downloads and build sdists on the system drive even when the
++ * install itself lives elsewhere — the whole point of a data root is defeated by
++ * a 2 GB package unpacking into `C:\Users\…\AppData\Local\Temp`.
++ *
++ * `application.getPath('app.temp')` already follows the data root, because
++ * Electron's `temp` is redirected before the registry is built.
++ */
++export function getManagedTempEnv(): Record<string, string> {
++  const dir = application.getPath('app.temp')
++  return { TEMP: dir, TMP: dir, TMPDIR: dir }
++}
++
+ /**
+  * Env injected into every process that *runs* a managed binary (the CLIs, the
+- * mise shims, ripgrep, …). Carries only `MISE_*` so the shims resolve against
+- * Cherry's isolated mise data dir.
++ * mise shims, ripgrep, …). Carries `MISE_*` so the shims resolve against
++ * Cherry's isolated mise data dir, plus the managed temp dir.
+  *
+  * Deliberately does NOT relocate `HOME`/`XDG_*`: the tools we launch
+  * (claude/codex/gemini/qwen, the OpenClaw gateway) must read the user's real
+@@ -109,7 +123,8 @@ export function getBinaryExecutionEnv(): Record<string, string> {
+     MISE_CARGO_HOME: application.getPath('feature.binary.data.isolated.cargo'),
+     MISE_YES: '1',
+     MISE_NO_ANALYTICS: '1',
+-    MISE_EXPERIMENTAL: '1'
++    MISE_EXPERIMENTAL: '1',
++    ...getManagedTempEnv()
+   }
+ }
+ 
+diff --git a/src/main/core/paths/dataRoot.ts b/src/main/core/paths/dataRoot.ts
+new file mode 100644
+index 00000000..466031ac
+--- /dev/null
++++ b/src/main/core/paths/dataRoot.ts
+@@ -0,0 +1,167 @@
++/**
++ * Cherry's data root: the one directory a packaged install may write to.
++ *
++ * Two launch shapes opt into it, and both must behave identically so that
++ * "portable" never means two different layouts:
++ *
++ * - `PORTABLE_EXECUTABLE_DIR` — electron-builder's portable launcher, which
++ *   unpacks the app to a fresh temp dir on every run, so `app.getPath('exe')`
++ *   is not a stable anchor. The launcher folder is the only durable one.
++ * - a `.portable` marker file next to the executable — a zip/dir install
++ *   extracted to another drive. Without the marker such an install still writes
++ *   `~/.cherrystudio` and `%APPDATA%\CherryStudio` to the system drive, which is
++ *   exactly what extracting to `D:` was meant to avoid.
++ *
++ * Everything Cherry owns derives from here: `cherry-home` (OVMS models, MCP
++ * config, managed binaries, uv cache), `data` (Electron userData: database,
++ * attachments, workspaces, Chromium state), and `logs`/`temp`/`crash` for
++ * Electron's own writable directories.
++ *
++ * Kept dependency-free (node built-ins + electron only): `paths/constants.ts`
++ * consumes it at module evaluation, before any service exists.
++ */
++
++import fs from 'node:fs'
++import os from 'node:os'
++import path from 'node:path'
++
++import { app } from 'electron'
++
++/**
++ * Subdirectories created eagerly so `app.setPath()` never receives a path that
++ * does not exist yet. `data` is materialised by `preboot/userDataLocation`
++ * instead: pre-creating an empty userData could be mistaken for an initialised
++ * profile.
++ */
++const MANAGED_SUBDIRS = ['logs', 'temp', 'crash'] as const
++
++const MARKER_FILENAME = '.portable'
++
++/** Legacy (system-drive) Cherry home; also the guard against silent profile switches. */
++const LEGACY_HOME_DIRNAME = '.cherrystudio'
++
++export type DataRootSource = 'portable-env' | 'portable-marker'
++
++export interface DataRootResolution {
++  /** Adopted root, when one was requested and is usable. */
++  root?: string
++  source?: DataRootSource
++  /** Set when a root was requested but rejected (unwritable, relative, blocked). */
++  requestedDir?: string
++  /** The marker was ignored because this machine already has a profile on the system drive. */
++  blockedByLegacyProfile?: boolean
++}
++
++/**
++ * Accept only absolute paths. `undefined` for blank or relative values, which
++ * are the shapes a misconfigured launcher or a stray env var produces.
++ */
++function normalizeDir(value: string | undefined): string | undefined {
++  const configured = value?.trim()
++  if (!configured) return undefined
++  const normalized = path.normalize(configured)
++  const absolute = path.isAbsolute(normalized) || path.win32.isAbsolute(normalized)
++  return absolute ? normalized : undefined
++}
++
++function readPortableEnvDir(): string | undefined {
++  return normalizeDir(process.env.PORTABLE_EXECUTABLE_DIR)
++}
++
++/** Directory holding a `.portable` marker next to the executable, if any. */
++function readMarkerDir(): string | undefined {
++  try {
++    const exeDir = path.dirname(app.getPath('exe'))
++    if (!exeDir) return undefined
++    return fs.existsSync(path.join(exeDir, MARKER_FILENAME)) ? exeDir : undefined
++  } catch {
++    return undefined
++  }
++}
++
++/** Whether a pre-marker profile already lives on the system drive. */
++function hasLegacyProfile(): boolean {
++  try {
++    return fs.existsSync(path.join(os.homedir(), LEGACY_HOME_DIRNAME))
++  } catch {
++    return false
++  }
++}
++
++/**
++ * Probe writability by actually materialising the subdirectories rather than
++ * trusting `accessSync` on the root alone: a read-only USB stick can report a
++ * writable directory yet fail on the first create.
++ */
++function ensureUsableRoot(dir: string): string | undefined {
++  try {
++    fs.mkdirSync(dir, { recursive: true })
++    fs.accessSync(dir, fs.constants.R_OK | fs.constants.W_OK | fs.constants.X_OK)
++    for (const sub of MANAGED_SUBDIRS) {
++      fs.mkdirSync(path.join(dir, sub), { recursive: true })
++    }
++  } catch {
++    return undefined
++  }
++  return dir
++}
++
++/**
++ * Adoption rules, in order:
++ *
++ * 1. The portable launcher's folder always wins when writable — that is today's
++ *    behaviour and existing portable installs must not change.
++ * 2. A marker wins on a machine without an existing profile (a fresh zip
++ *    extract), or when its `cherry-home` is already initialised (the user moved
++ *    the profile there deliberately).
++ * 3. A marker on a machine that already has `~/.cherrystudio` is *ignored*: the
++ *    profile would be silently replaced by an empty one on the other drive,
++ *    which reads as data loss. Moving the folder first opts in.
++ */
++function resolveDataRoot(): DataRootResolution {
++  if (!app.isPackaged) return {}
++
++  const envDir = readPortableEnvDir()
++  if (envDir) {
++    const usable = ensureUsableRoot(envDir)
++    return usable ? { root: usable, source: 'portable-env' } : { requestedDir: envDir }
++  }
++
++  const markerDir = readMarkerDir()
++  if (!markerDir) return {}
++
++  const initialized = fs.existsSync(path.join(markerDir, 'cherry-home'))
++  if (!initialized && hasLegacyProfile()) {
++    return { requestedDir: markerDir, blockedByLegacyProfile: true }
++  }
++
++  const usable = ensureUsableRoot(markerDir)
++  return usable ? { root: usable, source: 'portable-marker' } : { requestedDir: markerDir }
++}
++
++const RESOLUTION = resolveDataRoot()
++
++/** Adopted root, or undefined when this install uses the system-drive defaults. */
++export const DATA_ROOT = RESOLUTION.root
++export const DATA_ROOT_SOURCE = RESOLUTION.source
++
++/** Set when a root was requested but rejected; callers warn before data lands on C:. */
++export const DATA_ROOT_REQUESTED_DIR = RESOLUTION.requestedDir
++export const DATA_ROOT_BLOCKED_BY_LEGACY_PROFILE = RESOLUTION.blockedByLegacyProfile === true
++
++/** Cherry home for an adopted root (`<root>/cherry-home`), else undefined. */
++export const DATA_CHERRY_HOME = DATA_ROOT ? path.join(DATA_ROOT, 'cherry-home') : undefined
++
++/**
++ * Point Electron's own writable directories at the data root.
++ *
++ * Must run before `constants.ts` captures `LOGS_DIR` and before
++ * `initCrashTelemetry()` starts the crash reporter — which is why the caller is
++ * `constants.ts` itself rather than a preboot module.
++ */
++export function applyDataRootRedirects(): void {
++  if (!DATA_ROOT) return
++  app.setPath('temp', path.join(DATA_ROOT, 'temp'))
++  app.setPath('crashDumps', path.join(DATA_ROOT, 'crash'))
++  app.setAppLogsPath(path.join(DATA_ROOT, 'logs'))
++}

@@ -40,6 +40,17 @@
   /* Ring (Focus) */
   --cs-ring: color-mix(in srgb, var(--cs-primary) 40%, transparent);
 
+  /* iOS-style glass surfaces — derived from existing semantic surfaces so
+   * they follow any theme without hard-coded colors. */
+  --cs-glass-blur: 20px;
+  --cs-glass-saturate: 180%;
+  --cs-glass-bg: color-mix(in srgb, var(--cs-card) 72%, transparent);
+  --cs-glass-bg-strong: color-mix(in srgb, var(--cs-popover) 84%, transparent);
+  --cs-glass-border: color-mix(in srgb, var(--cs-foreground) 10%, transparent);
+  --cs-glass-border-strong: color-mix(in srgb, var(--cs-foreground) 16%, transparent);
+  --cs-glass-shadow: 0 8px 30px color-mix(in srgb, var(--cs-neutral-950) 10%, transparent);
+  --cs-glass-shadow-strong: 0 12px 40px color-mix(in srgb, var(--cs-neutral-950) 18%, transparent);
+
   /* UI Element Colors */
   --cs-secondary: oklch(0 0 0 / 0.05); /* Secondary Button Background */
   --cs-secondary-hover: oklch(0 0 0 / 0.1);
@@ -122,6 +133,15 @@
 
   /* Ring (Focus) */
   --cs-ring: color-mix(in srgb, var(--cs-primary) 45%, transparent);
+
+  /* iOS-style glass surfaces — dark mode pairs. */
+  --cs-glass-blur: 24px;
+  --cs-glass-bg: color-mix(in srgb, var(--cs-popover) 72%, transparent);
+  --cs-glass-bg-strong: color-mix(in srgb, var(--cs-popover) 86%, transparent);
+  --cs-glass-border: color-mix(in srgb, var(--cs-foreground) 12%, transparent);
+  --cs-glass-border-strong: color-mix(in srgb, var(--cs-foreground) 20%, transparent);
+  --cs-glass-shadow: 0 8px 30px color-mix(in srgb, var(--cs-neutral-950) 45%, transparent);
+  --cs-glass-shadow-strong: 0 12px 40px color-mix(in srgb, var(--cs-neutral-950) 55%, transparent);
 
   /* UI Element Colors - Dark Mode */
   --cs-secondary: oklch(1 0 0 / 0.1); /* Secondary Button Background */

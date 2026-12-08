@@ -441,11 +441,20 @@ export class FileEditSessionManager {
   }
 
   private schedule(session: Session): void {
+    // Debounce for responsiveness, maxWait so a continuous edit stream still lands on disk.
+    const debounceMs = 800
+    const maxWaitMs = 5_000
+    type TimerWithStart = ReturnType<typeof setTimeout> & { autoSaveStartedAt?: number }
+    const previous: TimerWithStart | undefined = session.timer
+    const startedAt = previous?.autoSaveStartedAt ?? Date.now()
     this.cancelTimer(session)
     if (!this.canAutoSave(session)) return
-    session.timer = setTimeout(() => {
+    const delay = Math.max(0, Math.min(debounceMs, maxWaitMs - (Date.now() - startedAt)))
+    const timer = setTimeout(() => {
       void this.flush(session).catch(() => {})
-    }, 800)
+    }, delay) as TimerWithStart
+    timer.autoSaveStartedAt = startedAt
+    session.timer = timer
   }
 
   private enqueue(session: Session, run: () => Promise<void>): Promise<void> {

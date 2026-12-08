@@ -4,6 +4,12 @@
  */
 
 :root {
+  /* Hairline border width: 0.5px at 1x, a crisp single device pixel at 2x. */
+  --cs-hairline: 0.03125rem; /* 0.5px */
+
+  /* iOS panel corner radius used by glass surfaces. */
+  --cs-radius-ios: 1.0625rem; /* 17px */
+
   --cs-radius-4xs: 0.03125rem; /* 0.5px */
   --cs-radius-3xs: 0.0625rem; /* 1px */
   --cs-radius-2xs: 0.09375rem; /* 1.5px */

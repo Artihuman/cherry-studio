@@ -1,0 +1,305 @@
+diff --git a/scripts/__tests__/artifact-build-completed.test.ts b/scripts/__tests__/artifact-build-completed.test.ts
+index 17bb9e1e..4da9bbe4 100644
+--- a/scripts/__tests__/artifact-build-completed.test.ts
++++ b/scripts/__tests__/artifact-build-completed.test.ts
+@@ -93,3 +93,44 @@ describe('artifactBuildCompleted', () => {
+     expect(buildResult.file).toBe(source)
+   })
+ })
++
++// The windows zip built with `build:win:portable-zip` is an extract-and-run
++// package, so the shared `-setup` artifact name would mislabel it.
++describe('portable zip naming', () => {
++  function windowsZipResult(directory: string) {
++    const source = path.join(directory, 'Cherry Studio-2.0.9-x64-setup.zip')
++    fs.writeFileSync(source, 'archive')
++    return {
++      file: source,
++      safeArtifactName: 'Cherry Studio-2.0.9-x64-setup.zip',
++      packager: {
++        appInfo: { productName: PRODUCT_NAME, version: VERSION },
++        config: {},
++        platform: { name: 'windows' }
++      }
++    }
++  }
++
++  afterEach(() => {
++    vi.unstubAllEnvs()
++  })
++
++  it('renames the archive to -portable.zip when the marker build opted in', () => {
++    vi.stubEnv('CHERRY_PORTABLE_MARKER', '1')
++    const buildResult = windowsZipResult(temporaryDirectory())
++
++    artifactBuildCompleted(buildResult)
++
++    expect(path.basename(buildResult.file)).toBe('Cherry-Studio-2.0.9-win-x64-portable.zip')
++    expect(buildResult.safeArtifactName).toBe('Cherry-Studio-2.0.9-win-x64-portable.zip')
++    expect(fs.existsSync(buildResult.file)).toBe(true)
++  })
++
++  it('keeps the installer name for a regular windows build', () => {
++    const buildResult = windowsZipResult(temporaryDirectory())
++
++    artifactBuildCompleted(buildResult)
++
++    expect(path.basename(buildResult.file)).toBe('Cherry-Studio-2.0.9-win-x64-setup.zip')
++  })
++})
+diff --git a/scripts/packaging/README.md b/scripts/packaging/README.md
+index 339622ed..0b41c234 100644
+--- a/scripts/packaging/README.md
++++ b/scripts/packaging/README.md
+@@ -8,6 +8,27 @@
+ - `mac-sign.js`: preserves the Electron signing policy and assigns empty entitlements to the system speech helper.
+ - `win-sign.js`: validates and signs Windows artifacts.
+ - `artifact-build-completed.js`: normalizes public release artifact names.
++- `portable-marker.js`: writes the `.portable` data-root marker into a Windows build output, only when `CHERRY_PORTABLE_MARKER=1`.
++
++## Portable (extract-and-run) Windows build
++
++`pnpm build:win:portable-zip` builds zip artifacts with a `.portable` file next to `Cherry Studio.exe`.
++On launch, `src/main/core/paths/dataRoot.ts` then keeps `cherry-home/`, `data/`, `logs/`, `temp/` and
++`crash/` beside the executable instead of on the system drive, so extracting to `D:` keeps the whole
++profile off `C:`. Extract the archive to a writable folder that is not `Program Files`; the app writes
++next to itself.
++
++This is the supported way to ship a portable install. The electron-builder `portable` target is not:
++its launcher unpacks the app to a fresh `%TEMP%` directory on every launch, so "beside the executable"
++would be a throwaway path and the program payload still lands on the system drive. The NSIS installer
++must not carry the marker either — it owns `%APPDATA%` and an in-place upgrade path, and a marker would
++move an existing profile on upgrade.
++
++The marker is ignored on a machine that already has `%USERPROFILE%\.cherrystudio`, so dropping a
++portable copy next to an existing install never hides the data the user already has. The artifact is
++renamed to `…-portable.zip` for that build so it cannot be mistaken for the installer.
++
++## Native source
+ 
+ Native source compilation belongs alongside its code in `native/`. The file-association
+ addon lives in `native/external-app/`, with a shared Node-API bridge and platform adapters.
+diff --git a/scripts/packaging/after-pack.js b/scripts/packaging/after-pack.js
+index 612fedd3..e82fda6c 100644
+--- a/scripts/packaging/after-pack.js
++++ b/scripts/packaging/after-pack.js
+@@ -4,6 +4,7 @@ const { createRequire } = require('node:module')
+ const path = require('path')
+ 
+ const { readProjectBuildMetadata, replacePackagedBetterSqlite3 } = require('../linux-native/compat')
++const { writePortableMarker } = require('./portable-marker')
+ 
+ function installComputerUseRuntime(context) {
+   const platform = context.electronPlatformName
+@@ -51,6 +52,7 @@ exports.installComputerUseRuntime = installComputerUseRuntime
+ 
+ exports.default = async function (context) {
+   installComputerUseRuntime(context)
++  writePortableMarker(context)
+   const platform = context.packager.platform.name
+   if (platform === 'windows') {
+     fs.rmSync(path.join(context.appOutDir, 'LICENSE.electron.txt'), { force: true })
+diff --git a/scripts/packaging/artifact-build-completed.js b/scripts/packaging/artifact-build-completed.js
+index 2a4fd808..f30d5b84 100644
+--- a/scripts/packaging/artifact-build-completed.js
++++ b/scripts/packaging/artifact-build-completed.js
+@@ -7,6 +7,19 @@ const PLATFORM_PREFIXES = {
+   windows: 'win'
+ }
+ 
++/**
++ * `CHERRY_PORTABLE_MARKER=1` switches the Windows zip into an extract-and-run
++ * package (see portable-marker.js). The shared `win.artifactName` still says
++ * `-setup`, which would tell users to run a zip instead of extracting it.
++ */
++const PORTABLE_MARKER_ENV = 'CHERRY_PORTABLE_MARKER'
++
++function portableZipName(file) {
++  // The `.blockmap` sibling (if one is produced) must follow the archive, or the
++  // differential update reader would look for a file that no longer exists.
++  return path.join(path.dirname(file), path.basename(file).replace(/-setup\.zip(\.blockmap)?$/, '-portable.zip$1'))
++}
++
+ const ARCH_ALIASES = {
+   aarch64: 'arm64',
+   amd64: 'x64',
+@@ -41,12 +54,16 @@ function normalizeArtifactFilePath(file, productName, version, platform) {
+ 
+ function artifactBuildCompleted(buildResult) {
+   const oldFilePath = buildResult.file
+-  const newFilePath = normalizeArtifactFilePath(
++  const platform = buildResult.packager.platform.name
++  let newFilePath = normalizeArtifactFilePath(
+     oldFilePath,
+     buildResult.packager.appInfo.productName,
+     buildResult.packager.appInfo.version,
+-    buildResult.packager.platform.name
++    platform
+   )
++  if (process.env[PORTABLE_MARKER_ENV] === '1' && platform === 'windows') {
++    newFilePath = portableZipName(newFilePath)
++  }
+ 
+   if (oldFilePath === newFilePath) return
+ 
+diff --git a/package.json b/package.json
+index a36ee891..97caf5b2 100644
+--- a/package.json
++++ b/package.json
+@@ -32,6 +32,7 @@
+     "build:utility-process": "electron-vite build --config electron.vite.entries.config.ts && pnpm build:pi-acp",
+     "build:win": "dotenv pnpm run build && electron-builder --win --x64 --arm64",
+     "build:win:arm64": "dotenv pnpm run build && electron-builder --win --arm64",
++    "build:win:portable-zip": "dotenv pnpm run build && cross-env CHERRY_PORTABLE_MARKER=1 electron-builder --win zip --x64 --arm64",
+     "build:win:x64": "dotenv pnpm run build && electron-builder --win --x64",
+     "change:scope": "node scripts/docsGovernance/change-scope.mjs",
+     "changeset": "changeset",
+diff --git a/scripts/packaging/portable-marker.js b/scripts/packaging/portable-marker.js
+new file mode 100644
+index 00000000..e2f3ac0a
+--- /dev/null
++++ b/scripts/packaging/portable-marker.js
+@@ -0,0 +1,59 @@
++/**
++ * Writes the `.portable` opt-in marker into a Windows build output.
++ *
++ * The marker is read by `src/main/core/paths/dataRoot.ts` and makes every
++ * writable directory (cherry-home, userData, logs, temp, crash) live beside the
++ * executable instead of on the system drive. It is only correct for a
++ * zip/dir distribution the user extracts to a fixed folder:
++ *
++ * - the NSIS installer owns `%APPDATA%` and an in-place upgrade path, so a
++ *   marker there would silently move an existing profile;
++ * - electron-builder's `portable` target unpacks to a fresh `%TEMP%` directory
++ *   on every launch, so "beside the executable" would be a throwaway path.
++ *
++ * Gated by `CHERRY_PORTABLE_MARKER=1` (set by `build:win:portable-zip`) rather
++ * than by the target name: `afterPack` runs once per platform, before any
++ * target is built, so a target check cannot tell whether `appOutDir` becomes a
++ * zip payload or the NSIS payload.
++ */
++const fs = require('node:fs')
++const path = require('node:path')
++
++const MARKER_ENV = 'CHERRY_PORTABLE_MARKER'
++const MARKER_FILENAME = '.portable'
++
++const MARKER_CONTENTS = `Cherry Studio portable data root
++
++Keeping this file next to Cherry Studio.exe keeps everything the app writes in
++this folder instead of the system drive:
++
++  cherry-home/   models, MCP config, managed toolchain, caches
++  data/          database, attachments, workspaces, Chromium state
++  logs/  temp/  crash/
++
++Delete this file to return to the standard per-user locations
++(%APPDATA%\\CherryStudio and %USERPROFILE%\\.cherrystudio).
++
++The marker is ignored on a machine that already has a profile in
++%USERPROFILE%\\.cherrystudio: dropping a portable copy next to an existing
++install must never hide the data the user already has.
++`
++
++function writePortableMarker(context) {
++  if (process.env[MARKER_ENV] !== '1') return
++
++  if (context.electronPlatformName !== 'win32') {
++    throw new Error(
++      `${MARKER_ENV}=1 is Windows-only: the marker is resolved from the executable's folder, ` +
++        'and macOS/Linux installs take their data root from the launch environment instead.'
++    )
++  }
++
++  fs.writeFileSync(path.join(context.appOutDir, MARKER_FILENAME), MARKER_CONTENTS)
++  process.stdout.write(`Wrote ${MARKER_FILENAME} (portable data root) to ${context.appOutDir}\n`)
++}
++
++exports.MARKER_CONTENTS = MARKER_CONTENTS
++exports.MARKER_ENV = MARKER_ENV
++exports.MARKER_FILENAME = MARKER_FILENAME
++exports.writePortableMarker = writePortableMarker
+diff --git a/scripts/__tests__/portable-marker.test.ts b/scripts/__tests__/portable-marker.test.ts
+new file mode 100644
+index 00000000..94f74d8b
+--- /dev/null
++++ b/scripts/__tests__/portable-marker.test.ts
+@@ -0,0 +1,78 @@
++import fs from 'node:fs'
++import os from 'node:os'
++import path from 'node:path'
++
++import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
++
++import { MARKER_CONTENTS, MARKER_ENV, MARKER_FILENAME, writePortableMarker } from '../packaging/portable-marker'
++
++const temporaryDirectories: string[] = []
++
++function temporaryAppOutDir(): string {
++  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'cherry-portable-marker-'))
++  temporaryDirectories.push(directory)
++  return directory
++}
++
++function contextFor(electronPlatformName: string, appOutDir: string) {
++  return { appOutDir, electronPlatformName }
++}
++
++beforeEach(() => {
++  vi.stubEnv(MARKER_ENV, '')
++})
++
++afterEach(() => {
++  vi.unstubAllEnvs()
++  vi.restoreAllMocks()
++  for (const directory of temporaryDirectories.splice(0)) {
++    fs.rmSync(directory, { recursive: true, force: true })
++  }
++})
++
++describe('writePortableMarker', () => {
++  it('is a no-op unless the build explicitly opted in', () => {
++    const appOutDir = temporaryAppOutDir()
++
++    writePortableMarker(contextFor('win32', appOutDir))
++
++    expect(fs.existsSync(path.join(appOutDir, MARKER_FILENAME))).toBe(false)
++  })
++
++  it('writes the marker next to the executable, not into resources', () => {
++    vi.stubEnv(MARKER_ENV, '1')
++    const appOutDir = temporaryAppOutDir()
++
++    writePortableMarker(contextFor('win32', appOutDir))
++
++    const marker = path.join(appOutDir, MARKER_FILENAME)
++    expect(fs.existsSync(marker)).toBe(true)
++    // The data-root resolver looks for `<exe dir>/.portable`; a marker inside
++    // `resources/` would never be found and the build would silently stay on C:.
++    expect(fs.readFileSync(marker, 'utf8')).toBe(MARKER_CONTENTS)
++    expect(fs.existsSync(path.join(appOutDir, 'resources', MARKER_FILENAME))).toBe(false)
++  })
++
++  it('explains both the layout it creates and how to undo it', () => {
++    vi.stubEnv(MARKER_ENV, '1')
++    const appOutDir = temporaryAppOutDir()
++
++    writePortableMarker(contextFor('win32', appOutDir))
++    const contents = fs.readFileSync(path.join(appOutDir, MARKER_FILENAME), 'utf8')
++
++    expect(contents).toContain('cherry-home/')
++    expect(contents).toContain('data/')
++    // Users find this file by accident; it has to say why their profile moved
++    // and that an existing ~/.cherrystudio profile wins over the marker.
++    expect(contents).toContain('%USERPROFILE%\\.cherrystudio')
++    expect(contents).toContain('Delete this file')
++  })
++
++  it('fails a non-Windows build instead of producing a silently non-portable artifact', () => {
++    vi.stubEnv(MARKER_ENV, '1')
++    const appOutDir = temporaryAppOutDir()
++
++    expect(() => writePortableMarker(contextFor('darwin', appOutDir))).toThrow(/Windows-only/)
++    expect(fs.existsSync(path.join(appOutDir, MARKER_FILENAME))).toBe(false)
++  })
++})

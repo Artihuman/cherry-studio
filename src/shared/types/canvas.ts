@@ -1,9 +1,11 @@
 import * as z from 'zod'
 
 export const CANVAS_FILE_SUFFIX = '.canvas.json'
-export const CANVAS_SCHEMA_VERSION = 1
+export const CANVAS_SCHEMA_VERSION = 2
 export const CANVAS_MAX_ITEMS = 500
+export const MAX_OPS_PER_PATCH = 100
 export const CANVAS_MAX_TEXT_LENGTH = 4_000
+export const CANVAS_MAX_SEGMENTS = 20
 export const CANVAS_IMAGE_EXTENSIONS = ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp'] as const
 export const CANVAS_AUDIO_EXTENSIONS = ['mp3', 'wav', 'ogg', 'flac', 'aac'] as const
 export const CANVAS_VIDEO_EXTENSIONS = ['mp4', 'webm', 'ogv', 'mov', 'm4v'] as const
@@ -11,27 +13,57 @@ export const CANVAS_SVG_EXTENSIONS = ['svg'] as const
 
 const coordinateSchema = z.number().finite().nonnegative().max(10_000)
 const sizeSchema = z.number().finite().positive().max(10_000)
+const hexColorSchema = z.string().regex(/^#[0-9a-fA-F]{6}$/, 'must be a #RRGGBB hex color')
+
+/** Optional visual overrides shared by every positioned item and by connectors. */
+export const appearanceSchema = z.strictObject({
+  fill: hexColorSchema.optional(),
+  stroke: hexColorSchema.optional(),
+  strokeWidth: z.number().finite().min(0.5, 'must be between 0.5 and 8').max(8, 'must be between 0.5 and 8').optional(),
+  fontSize: z.number().finite().min(8, 'must be between 8 and 72').max(72, 'must be between 8 and 72').optional(),
+  fontColor: hexColorSchema.optional(),
+  opacity: z.number().finite().min(0, 'must be between 0 and 1').max(1, 'must be between 0 and 1').optional()
+})
+export type CanvasAppearance = z.infer<typeof appearanceSchema>
+
+export const CANVAS_NODE_VARIANTS = ['flowchart', 'mindmap', 'trigger', 'action', 'condition', 'media', 'data'] as const
+const nodeVariantSchema = z.enum(CANVAS_NODE_VARIANTS)
+export type CanvasNodeVariant = z.infer<typeof nodeVariantSchema>
+
+/** A time-slice inside a media item; `label` is the human-readable clip caption. */
+export const canvasSegmentSchema = z.strictObject({
+  start: z.number().finite().nonnegative(),
+  end: z.number().finite().nonnegative(),
+  label: z.string().max(CANVAS_MAX_TEXT_LENGTH).optional()
+})
+export type CanvasSegment = z.infer<typeof canvasSegmentSchema>
+const mediaSegmentsSchema = z.array(canvasSegmentSchema).max(CANVAS_MAX_SEGMENTS)
+
 const itemBaseSchema = z.strictObject({
   id: z.string().min(1).max(100),
   frameId: z.string().min(1).max(100).optional(),
   x: coordinateSchema,
   y: coordinateSchema,
   width: sizeSchema,
-  height: sizeSchema
+  height: sizeSchema,
+  appearance: appearanceSchema.optional()
 })
 const diagramNodeSchema = itemBaseSchema.extend({
   type: z.literal('node'),
-  variant: z.enum(['flowchart', 'mindmap']),
+  variant: nodeVariantSchema,
   shape: z.enum(['rectangle', 'rounded', 'diamond']),
   text: z.string().max(CANVAS_MAX_TEXT_LENGTH)
 })
+// A connector has no geometry, so it does not inherit `itemBaseSchema`; it still
+// gets the same visual overrides. `style` stays the arrow/line head type.
 const connectorSchema = z.strictObject({
   id: z.string().min(1).max(100),
   type: z.literal('connector'),
   fromId: z.string().min(1).max(100),
   toId: z.string().min(1).max(100),
   style: z.enum(['arrow', 'line']),
-  text: z.string().max(CANVAS_MAX_TEXT_LENGTH).optional()
+  text: z.string().max(CANVAS_MAX_TEXT_LENGTH).optional(),
+  appearance: appearanceSchema.optional()
 })
 const canvasAssetPathSchema = (extensions: readonly string[], label: string) =>
   z
@@ -57,7 +89,8 @@ const imageSchema = itemBaseSchema.extend({
   alt: z.string().max(CANVAS_MAX_TEXT_LENGTH).optional()
 })
 const mediaBaseSchema = itemBaseSchema.extend({
-  title: z.string().max(CANVAS_MAX_TEXT_LENGTH).optional()
+  title: z.string().max(CANVAS_MAX_TEXT_LENGTH).optional(),
+  segments: mediaSegmentsSchema.optional()
 })
 const audioSchema = mediaBaseSchema.extend({
   type: z.literal('audio'),
@@ -123,7 +156,8 @@ export const CanvasDocumentSchema = z
         })
       }
     }
-    const nodeIds = new Set(document.items.filter((item) => item.type === 'node').map((item) => item.id))
+    // Any positioned item can be a workflow endpoint: nodes, media, text, SVG and frames.
+    const positionedIds = new Set(document.items.filter((item) => item.type !== 'connector').map((item) => item.id))
     const frameIds = new Set(document.items.filter((item) => item.type === 'frame').map((item) => item.id))
     for (const [index, item] of document.items.entries()) {
       if (item.type !== 'connector' && item.frameId && (!frameIds.has(item.frameId) || item.frameId === item.id)) {
@@ -134,7 +168,7 @@ export const CanvasDocumentSchema = z
         })
       }
       if (item.type !== 'connector') continue
-      if (!nodeIds.has(item.fromId) || !nodeIds.has(item.toId) || item.fromId === item.toId) {
+      if (!positionedIds.has(item.fromId) || !positionedIds.has(item.toId) || item.fromId === item.toId) {
         context.addIssue({
           code: 'custom',
           path: ['items', index],
@@ -160,7 +194,7 @@ export const CanvasPatchOperationSchema = z.discriminatedUnion('op', [
         height: sizeSchema.optional(),
         text: z.string().max(CANVAS_MAX_TEXT_LENGTH).optional(),
         shape: z.enum(['rectangle', 'rounded', 'diamond']).optional(),
-        variant: z.enum(['flowchart', 'mindmap']).optional(),
+        variant: nodeVariantSchema.optional(),
         fromId: z.string().min(1).max(100).optional(),
         toId: z.string().min(1).max(100).optional(),
         style: z.enum(['arrow', 'line']).optional(),
@@ -182,7 +216,8 @@ export const CanvasPatchOperationSchema = z.discriminatedUnion('op', [
           )
           .optional(),
         alt: z.string().max(CANVAS_MAX_TEXT_LENGTH).optional(),
-        title: z.string().max(CANVAS_MAX_TEXT_LENGTH).optional()
+        title: z.string().max(CANVAS_MAX_TEXT_LENGTH).optional(),
+        appearance: appearanceSchema.optional()
       })
       .refine((value) => Object.keys(value).length > 0, 'Patch must contain at least one field')
   }),
@@ -209,6 +244,23 @@ export function createEmptyCanvasDocument(): CanvasDocument {
   }
 }
 
+/**
+ * Upgrade a persisted canvas document to the current schema version.
+ *
+ * Every v2-only field is optional, so the migration only has to bump the
+ * version marker; all other fields (including `revision` and `items`) are
+ * carried through untouched. Unknown values and already-current documents are
+ * returned as-is, which makes the function safe to call repeatedly.
+ */
+export function migrateCanvasDocument(value: unknown): unknown {
+  if (!isRecord(value) || value.schemaVersion !== 1) return value
+  return { ...value, schemaVersion: CANVAS_SCHEMA_VERSION }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
 export function parseCanvasDocument(source: string): CanvasDocumentParseResult {
   let value: unknown
   try {
@@ -220,7 +272,7 @@ export function parseCanvasDocument(source: string): CanvasDocumentParseResult {
       error: error instanceof Error ? error : new Error(String(error))
     }
   }
-  const parsed = CanvasDocumentSchema.safeParse(value)
+  const parsed = CanvasDocumentSchema.safeParse(migrateCanvasDocument(value))
   if (!parsed.success) {
     return {
       ok: false,
@@ -255,16 +307,33 @@ export function bumpCanvasRevision(document: CanvasDocument): CanvasDocument {
   return { ...document, revision: document.revision + 1 }
 }
 
+function assertItemLimit(items: readonly unknown[]): void {
+  if (items.length > CANVAS_MAX_ITEMS) {
+    throw new Error(`A canvas holds at most ${CANVAS_MAX_ITEMS} items`)
+  }
+}
+
+/**
+ * Apply a batch of patch operations without mutating the input document.
+ *
+ * Guards throw plain, readable errors so the renderer and the model can show
+ * one sentence instead of a serialized Zod issue array.
+ */
 export function applyCanvasOperations(
   document: CanvasDocument,
   operations: readonly CanvasPatchOperation[]
 ): CanvasDocument {
+  if (operations.length > MAX_OPS_PER_PATCH) {
+    throw new Error(`A canvas patch holds at most ${MAX_OPS_PER_PATCH} operations`)
+  }
+  assertItemLimit(document.items)
   const items = [...document.items]
   for (const operation of operations) {
     if (operation.op === 'add') {
       if (items.some((item) => item.id === operation.item.id))
         throw new Error(`Canvas item already exists: ${operation.item.id}`)
       items.push(operation.item)
+      assertItemLimit(items)
       continue
     }
     const index = items.findIndex((item) => item.id === operation.id)
@@ -341,8 +410,17 @@ export function applyCanvasOperations(
     ) {
       throw new Error(`Cannot edit media title on ${current.type}`)
     }
+    if (patch.appearance !== undefined) {
+      const appearance = appearanceSchema.safeParse(patch.appearance)
+      if (!appearance.success) {
+        const issue = appearance.error.issues[0]
+        const field = issue?.path.join('.') || 'appearance'
+        throw new Error(`Invalid appearance on ${operation.id}: ${field} ${issue?.message ?? 'is invalid'}`)
+      }
+    }
     items[index] = { ...current, ...patch }
   }
+  assertItemLimit(items)
   const width = Math.max(document.width, ...items.filter(isPositionedCanvasItem).map((item) => item.x + item.width))
   const height = Math.max(document.height, ...items.filter(isPositionedCanvasItem).map((item) => item.y + item.height))
   const next = { ...document, revision: document.revision + 1, width, height, items }

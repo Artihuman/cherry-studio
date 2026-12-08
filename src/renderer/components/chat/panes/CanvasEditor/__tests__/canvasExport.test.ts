@@ -1,6 +1,36 @@
 import { describe, expect, it } from 'vitest'
 
-import { canvasExportName, serializeCanvasSvg } from '../canvasExport'
+import { canvasExportName, canvasExportScale, serializeCanvasSvg } from '../canvasExport'
+
+describe('canvasExportScale', () => {
+  it('keeps the retina 2x for small boards', () => {
+    expect(canvasExportScale(1200, 800)).toBe(2)
+    expect(canvasExportScale(960, 540)).toBe(2)
+  })
+
+  it('drops to 1x for large boards so the raster stays near screen size', () => {
+    expect(canvasExportScale(2400, 900)).toBe(1)
+    expect(canvasExportScale(3600, 2000)).toBe(1)
+  })
+
+  it('tapers between the two anchors instead of jumping', () => {
+    expect(canvasExportScale(1800, 900)).toBe(1.5)
+    const mid = canvasExportScale(1500, 900)
+    expect(mid).toBeGreaterThan(1)
+    expect(mid).toBeLessThan(2)
+  })
+
+  it('caps the pixel budget on boards near the schema limit', () => {
+    // 10 000 x 10 000 at 1x would allocate 400 MB, so the scale is reduced to the floor.
+    expect(canvasExportScale(10_000, 10_000)).toBe(0.5)
+    expect(canvasExportScale(6000, 6000)).toBeLessThanOrEqual(1)
+  })
+
+  it('falls back to 2x for degenerate input', () => {
+    expect(canvasExportScale(0, 0)).toBe(2)
+    expect(canvasExportScale(Number.NaN, 800)).toBe(2)
+  })
+})
 
 describe('canvasExportName', () => {
   it('derives a safe stem from a canvas file name', () => {

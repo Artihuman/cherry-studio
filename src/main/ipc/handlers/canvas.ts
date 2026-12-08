@@ -14,5 +14,7 @@ export const canvasHandlers: IpcHandlersFor<typeof canvasRequestSchemas> = {
   'canvas.import_image': async (input) => canvasService.importImage(input.workspacePath, input.sourcePath),
   'canvas.import_media': async (input) => canvasService.importMedia(input.workspacePath, input.sourcePath, input.kind),
   'canvas.import_svg': async (input) => canvasService.importSvg(input.workspacePath, input.sourcePath),
-  'canvas.apply_patch': async (input) => canvasService.applyPatch(input, 'ui')
+  'canvas.apply_patch': async (input) => canvasService.applyPatch(input, 'ui'),
+  'canvas.apply_patch_batch': async (input) =>
+    canvasService.applyPatchBatch(input.workspacePath, input.relativePath, input.baseRevision, input.batches, 'ui')
 }
