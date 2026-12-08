@@ -120,6 +120,8 @@ export type AndroidPackageInfo = z.infer<typeof androidPackageInfoSchema>
 
 export const androidFrameSchema = z.object({
   deviceId: z.string().min(1),
+  /** Stream session that produced the frame; absent for one-shot screenshots. */
+  epoch: z.number().int().nonnegative().optional(),
   mimeType: z.enum(['image/png', 'image/jpeg']),
   dataBase64: z.string().min(1),
   width: z.number().int().positive(),
@@ -134,9 +136,19 @@ export type AndroidFrame = z.infer<typeof androidFrameSchema>
  * `config` packets carry the SPS/PPS the decoder needs before the first keyframe;
  * `data` packets are the encoded frames themselves. Both keep the raw Annex-B bytes so
  * the renderer can hand them to WebCodecs without re-encoding.
+ *
+ * `epoch` identifies the stream session (it increments whenever a session starts for a
+ * device, so a reconnected or restarted encoder never feeds the old decoder), and `seq`
+ * is monotonic within that session so out-of-order or replayed packets can be dropped
+ * instead of decoded. Neither is derivable from `pts`: that is the device clock and
+ * survives session restarts.
  */
 export const androidVideoPacketSchema = z.object({
   deviceId: z.string().min(1),
+  /** Stream session id; 0 until the first session for this pane starts. */
+  epoch: z.number().int().nonnegative(),
+  /** Per-epoch packet counter, starting at 0 with the config packet. */
+  seq: z.number().int().nonnegative(),
   kind: z.enum(['config', 'data']),
   keyframe: z.boolean(),
   /** Presentation timestamp in milliseconds, device clock. */
@@ -152,6 +164,8 @@ export type AndroidVideoPacket = z.infer<typeof androidVideoPacketSchema>
 export const androidStreamModeSchema = z.object({
   deviceId: z.string().min(1),
   mode: z.enum(['video', 'snapshot']),
+  /** Stream session id, so mode changes from a dead session cannot revive the pane. */
+  epoch: z.number().int().nonnegative(),
   width: z.number().int().nonnegative(),
   height: z.number().int().nonnegative()
 })

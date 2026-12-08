@@ -460,6 +460,12 @@ describe('AndroidEmulatorService & IPC contract', () => {
       data: new Uint8Array([0, 0, 0, 1, 0x65])
     }
 
+    function collectPackets(broadcast: { mock: { calls: unknown[][] } }): { epoch: number; seq: number }[] {
+      return broadcast.mock.calls
+        .filter(([channel]) => channel === 'android.video_packet')
+        .map(([, value]) => value as { epoch: number; seq: number })
+    }
+
     function fakeScrcpySession() {
       let handlers: { onPacket: (value: unknown) => void; onFailure: (error: Error) => void } | null = null
       return {
@@ -488,32 +494,87 @@ describe('AndroidEmulatorService & IPC contract', () => {
 
       service.startStream('emulator-5554', 'viewer-1')
       await vi.waitFor(() =>
-        expect(mocks.broadcast).toHaveBeenCalledWith('android.stream_mode', {
-          deviceId: 'emulator-5554',
-          mode: 'video',
-          width: 720,
-          height: 1600
-        })
+        expect(mocks.broadcast).toHaveBeenCalledWith(
+          'android.stream_mode',
+          expect.objectContaining({ deviceId: 'emulator-5554', mode: 'video', width: 720, height: 1600 })
+        )
       )
 
       session.emitPacket()
-      expect(mocks.broadcast).toHaveBeenCalledWith('android.video_packet', packet)
+      expect(mocks.broadcast).toHaveBeenCalledWith(
+        'android.video_packet',
+        expect.objectContaining({ ...packet, epoch: 1, seq: 0 })
+      )
 
       service.stopStream('viewer-1')
       await vi.waitFor(() => expect(session.stop).toHaveBeenCalled())
     })
 
+    it('stamps every packet with the session epoch and a monotonic sequence', async () => {
+      const { session } = fakeScrcpySession()
+      mocks.openScrcpy.mockResolvedValue(session)
+
+      service.startStream('emulator-5554', 'viewer-1')
+      await vi.waitFor(() =>
+        expect(mocks.broadcast).toHaveBeenCalledWith(
+          'android.stream_mode',
+          expect.objectContaining({ deviceId: 'emulator-5554', mode: 'video' })
+        )
+      )
+
+      session.emitPacket()
+      session.emitPacket()
+      session.emitPacket()
+
+      const packets = mocks.broadcast.mock.calls
+        .filter(([channel]) => channel === 'android.video_packet')
+        .map(([, value]) => value as { epoch: number; seq: number })
+      expect(packets.map((p) => p.seq)).toEqual([0, 1, 2])
+      expect(new Set(packets.map((p) => p.epoch)).size).toBe(1)
+
+      service.stopStream('viewer-1')
+    })
+
+    it('gives a restarted session a new epoch so old packets cannot be mistaken for new ones', async () => {
+      const first = fakeScrcpySession()
+      mocks.openScrcpy.mockResolvedValueOnce(first.session)
+
+      service.startStream('emulator-5554', 'viewer-1')
+      await vi.waitFor(() =>
+        expect(mocks.broadcast).toHaveBeenCalledWith(
+          'android.stream_mode',
+          expect.objectContaining({ deviceId: 'emulator-5554', mode: 'video' })
+        )
+      )
+      first.session.emitPacket()
+      const firstPackets = collectPackets(mocks.broadcast)
+      const firstEpoch = firstPackets[0]?.epoch ?? -1
+
+      service.stopStream('viewer-1')
+
+      const second = fakeScrcpySession()
+      mocks.openScrcpy.mockResolvedValueOnce(second.session)
+      service.startStream('emulator-5554', 'viewer-1')
+      await vi.waitFor(() =>
+        expect(mocks.broadcast.mock.calls.filter(([channel]) => channel === 'android.stream_mode')).toHaveLength(2)
+      )
+      second.session.emitPacket()
+      const lastPacket = collectPackets(mocks.broadcast).at(-1)
+
+      expect(lastPacket?.epoch).toBeGreaterThan(firstEpoch)
+      expect(lastPacket?.seq).toBe(0)
+
+      service.stopStream('viewer-1')
+    })
     it('falls back to snapshot polling when the scrcpy session cannot start', async () => {
       mocks.openScrcpy.mockRejectedValue(new Error('device does not support app_process'))
 
       service.startStream('emulator-5554', 'viewer-1')
       await vi.waitFor(() =>
-        expect(mocks.broadcast).toHaveBeenCalledWith('android.stream_mode', {
-          deviceId: 'emulator-5554',
-          mode: 'snapshot',
-          width: 0,
-          height: 0
-        })
+        expect(mocks.broadcast).toHaveBeenCalledWith(
+          'android.stream_mode',
+          expect.objectContaining({ deviceId: 'emulator-5554', mode: 'snapshot', width: 0, height: 0 })
+        )
       )
       // The JPEG safety net keeps painting after the fallback.
       await vi.waitFor(() =>
@@ -531,12 +592,17 @@ describe('AndroidEmulatorService & IPC contract', () => {
       mocks.openScrcpy.mockResolvedValue(session)
 
       service.startStream('emulator-5554', 'viewer-1')
-      await vi.waitFor(() => expect(mocks.broadcast).toHaveBeenCalledWith('android.stream_mode', expect.objectContaining({ mode: 'video' })))
+      await vi.waitFor(() =>
+        expect(mocks.broadcast).toHaveBeenCalledWith('android.stream_mode', expect.objectContaining({ mode: 'video' }))
+      )
 
       mocks.broadcast.mockClear()
       session.fail(new Error('server exited'))
       await vi.waitFor(() =>
-        expect(mocks.broadcast).toHaveBeenCalledWith('android.stream_mode', expect.objectContaining({ mode: 'snapshot' }))
+        expect(mocks.broadcast).toHaveBeenCalledWith(
+          'android.stream_mode',
+          expect.objectContaining({ mode: 'snapshot' })
+        )
       )
       expect(session.stop).toHaveBeenCalled()
 
@@ -568,10 +634,7 @@ describe('AndroidEmulatorService & IPC contract', () => {
       mocks.openScrcpy.mockResolvedValue(session)
       service.startStream('emulator-5554', 'viewer-1')
       await vi.waitFor(() =>
-        expect(mocks.broadcast).toHaveBeenCalledWith(
-          'android.stream_mode',
-          expect.objectContaining({ mode: 'video' })
-        )
+        expect(mocks.broadcast).toHaveBeenCalledWith('android.stream_mode', expect.objectContaining({ mode: 'video' }))
       )
       return session
     }
@@ -594,13 +657,7 @@ describe('AndroidEmulatorService & IPC contract', () => {
 
       await service.sendTapDirect('emulator-5554', 540, 1200)
 
-      expect(mocks.sendTap).toHaveBeenCalledWith(
-        '/sdk/platform-tools/adb',
-        'emulator-5554',
-        540,
-        1200,
-        undefined
-      )
+      expect(mocks.sendTap).toHaveBeenCalledWith('/sdk/platform-tools/adb', 'emulator-5554', 540, 1200, undefined)
       service.stopStream('viewer-1')
     })
 

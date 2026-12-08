@@ -43,6 +43,16 @@ export function useAndroidEmulator({ active }: UseAndroidEmulatorOptions) {
   const [storageStatus, setStorageStatus] = useState<AndroidStorageStatus | null>(null)
   const [error, setError] = useState<string | null>(null)
   const mountedRef = useRef(true)
+  // `refresh` is fired from many places (mount, after every mutating action, the toolbar
+  // button). Responses can come back out of order, and an older one must not overwrite
+  // state that a newer one already produced — so each call takes a ticket and only the
+  // newest ticket is allowed to commit.
+  const refreshSeqRef = useRef(0)
+  // Captured at request time so a response that lands after a device switch is discarded
+  // instead of writing another device's packages/screenshot into the pane.
+  const activeDeviceIdRef = useRef('')
+  // Highest frame epoch painted for the current device; see the `android.frame` handler.
+  const frameEpochRef = useRef(0)
 
   useEffect(() => {
     mountedRef.current = true
@@ -59,6 +69,7 @@ export function useAndroidEmulator({ active }: UseAndroidEmulatorOptions) {
   const activeDeviceId = selectedDevice?.id ?? ''
 
   const refresh = useCallback(async () => {
+    const ticket = ++refreshSeqRef.current
     setLoading(true)
     setError(null)
     try {
@@ -70,7 +81,7 @@ export function useAndroidEmulator({ active }: UseAndroidEmulatorOptions) {
         // user starts one on a volume that cannot hold it.
         ipcApi.request('android.get_storage_status')
       ])
-      if (!mountedRef.current) return
+      if (!mountedRef.current || ticket !== refreshSeqRef.current) return
       setEnvironment(env)
       setDevices(list.devices)
       setAvds(list.avds)
@@ -82,9 +93,11 @@ export function useAndroidEmulator({ active }: UseAndroidEmulatorOptions) {
         return list.devices.find((d) => d.state === 'device')?.id ?? list.devices[0]?.id ?? ''
       })
     } catch (cause) {
-      if (mountedRef.current) setError(cause instanceof Error ? cause.message : String(cause))
+      if (mountedRef.current && ticket === refreshSeqRef.current) {
+        setError(cause instanceof Error ? cause.message : String(cause))
+      }
     } finally {
-      if (mountedRef.current) setLoading(false)
+      if (mountedRef.current && ticket === refreshSeqRef.current) setLoading(false)
     }
   }, [])
 
@@ -111,15 +124,29 @@ export function useAndroidEmulator({ active }: UseAndroidEmulatorOptions) {
 
   useIpcOn('android.frame', (incoming) => {
     if (!active || incoming.deviceId !== activeDeviceId) return
+    // `epoch` orders stream sessions on one device: a seed or snapshot frame captured by a
+    // session that has already been replaced must not repaint the canvas.
+    const epoch = incoming.epoch
+    if (typeof epoch === 'number') {
+      if (epoch < frameEpochRef.current) return
+      frameEpochRef.current = epoch
+    }
     setFrame(incoming)
   })
 
   // A frame belongs to the device that produced it. Keeping it across a device
   // switch would render another device's screen as if it were live; keeping it
   // across an offline transition would freeze the last picture with no hint
-  // that it is stale.
+  // that it is stale. The lists in the drawers are device-scoped for the same
+  // reason: leaving the previous device's packages or shared files on screen
+  // reads as if the new device already has them.
   useEffect(() => {
+    activeDeviceIdRef.current = activeDeviceId
+    frameEpochRef.current = 0
     setFrame(null)
+    setPackages([])
+    setSharedFiles([])
+    setMediaStatus({ recording: false, liveStreaming: false })
   }, [activeDeviceId])
 
   useEffect(() => {
@@ -214,9 +241,12 @@ export function useAndroidEmulator({ active }: UseAndroidEmulatorOptions) {
   const loadPackages = useCallback(
     async (includeSystem = false) => {
       if (!activeDeviceId) return []
+      const requestDeviceId = activeDeviceId
       try {
-        const list = await ipcApi.request('android.list_packages', { deviceId: activeDeviceId, includeSystem })
-        if (mountedRef.current) setPackages(list)
+        const list = await ipcApi.request('android.list_packages', { deviceId: requestDeviceId, includeSystem })
+        // The response may land after the user switched devices; those packages belong to
+        // the previous one and must not be shown as the new device's list.
+        if (mountedRef.current && activeDeviceIdRef.current === requestDeviceId) setPackages(list)
         return list
       } catch (cause) {
         if (mountedRef.current) setError(cause instanceof Error ? cause.message : String(cause))
@@ -371,7 +401,7 @@ export function useAndroidEmulator({ active }: UseAndroidEmulatorOptions) {
     if (!activeDeviceId) return
     try {
       const next = await ipcApi.request('android.capture_screenshot', { deviceId: activeDeviceId })
-      if (mountedRef.current) setFrame(next)
+      if (mountedRef.current && next.deviceId === activeDeviceIdRef.current) setFrame(next)
     } catch (cause) {
       if (mountedRef.current) setError(cause instanceof Error ? cause.message : String(cause))
     }
@@ -389,9 +419,10 @@ export function useAndroidEmulator({ active }: UseAndroidEmulatorOptions) {
 
   const refreshMediaStatus = useCallback(async () => {
     if (!activeDeviceId) return
+    const requestDeviceId = activeDeviceId
     try {
-      const next = await ipcApi.request('android.get_media_status', { deviceId: activeDeviceId })
-      if (mountedRef.current && next) setMediaStatus(next)
+      const next = await ipcApi.request('android.get_media_status', { deviceId: requestDeviceId })
+      if (mountedRef.current && next && activeDeviceIdRef.current === requestDeviceId) setMediaStatus(next)
     } catch {
       // ignore
     }
@@ -512,9 +543,12 @@ export function useAndroidEmulator({ active }: UseAndroidEmulatorOptions) {
   const loadSharedFiles = useCallback(
     async (remoteDir?: string) => {
       if (!activeDeviceId) return []
+      const requestDeviceId = activeDeviceId
       try {
-        const list = await ipcApi.request('android.list_shared_files', { deviceId: activeDeviceId, remoteDir })
-        if (mountedRef.current && Array.isArray(list)) setSharedFiles(list)
+        const list = await ipcApi.request('android.list_shared_files', { deviceId: requestDeviceId, remoteDir })
+        if (mountedRef.current && activeDeviceIdRef.current === requestDeviceId && Array.isArray(list)) {
+          setSharedFiles(list)
+        }
         return list ?? []
       } catch (cause) {
         if (mountedRef.current) setError(cause instanceof Error ? cause.message : String(cause))

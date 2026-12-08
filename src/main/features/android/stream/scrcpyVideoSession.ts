@@ -32,8 +32,14 @@ export interface ScrcpyVideoOptions {
   maxFps?: number
 }
 
+/**
+ * The session does not know its own id: the service owns the epoch/seq allocation and stamps
+ * every packet as it relays it, so a restarted session cannot reuse a sequence range.
+ */
+export type ScrcpyVideoChunk = Omit<AndroidVideoPacket, 'epoch' | 'seq'>
+
 export interface ScrcpyVideoHandlers {
-  onPacket: (packet: AndroidVideoPacket) => void
+  onPacket: (packet: ScrcpyVideoChunk) => void
   /** Fires once the session packet has been parsed and the encoded size is known. */
   onSize?: (size: { width: number; height: number }) => void
   onFailure: (error: Error) => void

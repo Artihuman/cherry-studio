@@ -55,7 +55,6 @@ import {
   validateRemoteHostPort
 } from './adb/adbClient'
 import { installManagedPlatformTools, resolveAndroidBinaries } from './adb/adbLocator'
-import { ScrcpyVideoSession } from './stream/scrcpyVideoSession'
 import {
   listDeviceFiles,
   pullFromSharedFolder,
@@ -82,6 +81,7 @@ import {
   installSdkPackages as runInstallSdkPackages,
   listInstalledSdkPackages
 } from './sdk/sdkManager'
+import { ScrcpyVideoSession } from './stream/scrcpyVideoSession'
 
 const logger = loggerService.withContext('AndroidEmulatorService')
 
@@ -153,6 +153,14 @@ interface StreamSession {
   deviceId: string
   viewers: Set<string>
   intervalMs: number
+  /**
+   * Stream session id. Allocated once when the session is created and stamped on every
+   * frame, packet and mode change, so the renderer can drop output from an older session
+   * instead of painting it into the new one.
+   */
+  epoch: number
+  /** Packet counter within `epoch`; resets when the session starts. */
+  seq: number
   timer?: ReturnType<typeof setTimeout>
   inFlight: boolean
   stopped: boolean
@@ -218,6 +226,10 @@ export class AndroidEmulatorService extends BaseService {
   private readonly snapshots = new Map<string, DeviceSnapshot>()
   private readonly controls = new Map<string, DeviceControlRecord>()
   private readonly streams = new Map<string, StreamSession>()
+  /** Monotonic stream-session id; never reused, so a stale epoch is always older. */
+  private streamEpoch = 0
+  /** Per-device result of "is ADBKeyboard installed", used to pick the CJK text route. */
+  private readonly adbKeyboardCache = new Map<string, boolean>()
   private readonly bootWatchers = new Map<string, ReturnType<typeof setTimeout>>()
   private installPromise: Promise<{ adbPath: string; adbVersion: string | null }> | null = null
   private cmdlineInstallPromise: Promise<{ sdkRoot: string; sdkManagerPath: string; avdManagerPath: string }> | null =
@@ -680,11 +692,10 @@ export class AndroidEmulatorService extends BaseService {
   private async isDeviceBooted(deviceId: string, signal?: AbortSignal): Promise<boolean> {
     try {
       const adbPath = await this.requireAdbPath(signal)
-      const { stdout } = await execBinaryText(
-        adbPath,
-        ['-s', deviceId, 'shell', 'getprop', 'sys.boot_completed'],
-        { timeoutMs: 5_000, signal }
-      )
+      const { stdout } = await execBinaryText(adbPath, ['-s', deviceId, 'shell', 'getprop', 'sys.boot_completed'], {
+        timeoutMs: 5_000,
+        signal
+      })
       return stdout.trim() === '1'
     } catch {
       return false
@@ -1474,6 +1485,8 @@ export class AndroidEmulatorService extends BaseService {
         deviceId,
         viewers: new Set([viewerId]),
         intervalMs,
+        epoch: ++this.streamEpoch,
+        seq: 0,
         inFlight: false,
         stopped: false,
         failures: 0,
@@ -1525,6 +1538,7 @@ export class AndroidEmulatorService extends BaseService {
           application.get('IpcApiService').broadcast('android.stream_mode', {
             deviceId: session.deviceId,
             mode: 'video',
+            epoch: session.epoch,
             width: size.width,
             height: size.height
           })
@@ -1540,6 +1554,7 @@ export class AndroidEmulatorService extends BaseService {
       application.get('IpcApiService').broadcast('android.stream_mode', {
         deviceId: session.deviceId,
         mode: 'video',
+        epoch: session.epoch,
         width: video.size.width,
         height: video.size.height
       })
@@ -1573,6 +1588,7 @@ export class AndroidEmulatorService extends BaseService {
       if (this.destroyed || session.stopped || session.viewers.size === 0) return
       application.get('IpcApiService').broadcast('android.frame', {
         deviceId: session.deviceId,
+        epoch: session.epoch,
         mimeType: raw.mimeType,
         dataBase64: raw.dataBase64,
         width: raw.width,
@@ -1594,6 +1610,7 @@ export class AndroidEmulatorService extends BaseService {
     application.get('IpcApiService').broadcast('android.stream_mode', {
       deviceId: session.deviceId,
       mode: 'snapshot',
+      epoch: session.epoch,
       width: 0,
       height: 0
     })
@@ -1640,7 +1657,7 @@ export class AndroidEmulatorService extends BaseService {
       const frame = await this.captureScreenshotDirect(session.deviceId, undefined, 'jpeg')
       session.failures = 0
       if (!this.destroyed && !session.stopped && session.viewers.size > 0) {
-        application.get('IpcApiService').broadcast('android.frame', frame)
+        application.get('IpcApiService').broadcast('android.frame', { ...frame, epoch: session.epoch })
       }
     } catch (error) {
       session.failures += 1

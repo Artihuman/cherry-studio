@@ -228,11 +228,40 @@ export function useAndroidVideoSurface(deviceId: string | null, enabled: boolean
 
   useIpcOn('android.video_packet', (packet) => {
     if (!enabled || !deviceId || packet.deviceId !== deviceId) return
+
+    // A packet without sequence fields comes from a build that predates them; accept it as
+    // before rather than freezing the pane on a version mismatch.
+    const epoch = packet.epoch ?? 0
+    const seq = packet.seq ?? seqRef.current + 1
+
+    if (epoch < epochRef.current) {
+      recordDropped()
+      return
+    }
+    if (epoch > epochRef.current) {
+      // New session: the old decoder holds state from another encoder, so it cannot be reused.
+      epochRef.current = epoch
+      seqRef.current = -1
+      disposeSink()
+    }
+    if (seq <= seqRef.current) {
+      recordDropped()
+      return
+    }
+    seqRef.current = seq
     handlePacket(packet)
   })
 
   useIpcOn('android.stream_mode', (payload) => {
     if (!deviceId || payload.deviceId !== deviceId) return
+    if (typeof payload.epoch === 'number') {
+      if (payload.epoch < epochRef.current) return
+      if (payload.epoch > epochRef.current) {
+        epochRef.current = payload.epoch
+        seqRef.current = -1
+        disposeSink()
+      }
+    }
     setMode(payload.mode)
     if (payload.mode === 'snapshot') setSize(null)
   })
@@ -240,6 +269,18 @@ export function useAndroidVideoSurface(deviceId: string | null, enabled: boolean
   useEffect(() => {
     setMode(null)
     setSize(null)
+    epochRef.current = 0
+    seqRef.current = -1
+    droppedRef.current = 0
+    lastPublishRef.current = 0
+    if (canvasRef.current) {
+      delete canvasRef.current.dataset.droppedFrames
+      delete canvasRef.current.dataset.decodedFrames
+      delete canvasRef.current.dataset.schedulerDropped
+      delete canvasRef.current.dataset.schedulerDepth
+      delete canvasRef.current.dataset.schedulerMaxDepth
+      delete canvasRef.current.dataset.schedulerIntervalMs
+    }
     disposeSink()
   }, [deviceId, disposeSink])
 
