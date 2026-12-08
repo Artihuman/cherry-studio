@@ -482,6 +482,7 @@ describe('AndroidEmulatorService & IPC contract', () => {
           swipe: vi.fn(async () => true),
           text: vi.fn(async () => true),
           key: vi.fn(async () => true),
+          requestKeyFrame: vi.fn(async () => true),
           emitPacket: () => handlers?.onPacket(packet),
           fail: (error: Error) => handlers?.onFailure(error)
         }
@@ -566,6 +567,56 @@ describe('AndroidEmulatorService & IPC contract', () => {
 
       service.stopStream('viewer-1')
     })
+
+    it('stops relaying when no viewer is visible and asks for a keyframe on resume', async () => {
+      const { session } = fakeScrcpySession()
+      mocks.openScrcpy.mockResolvedValue(session)
+
+      service.startStream('emulator-5554', 'viewer-1')
+      await vi.waitFor(() =>
+        expect(mocks.broadcast).toHaveBeenCalledWith(
+          'android.stream_mode',
+          expect.objectContaining({ deviceId: 'emulator-5554', mode: 'video' })
+        )
+      )
+      mocks.broadcast.mockClear()
+
+      expect(service.setStreamVisibility('emulator-5554', 'viewer-1', false)).toEqual({ paused: true })
+      session.emitPacket()
+      expect(collectPackets(mocks.broadcast)).toHaveLength(0)
+      // The control socket stays up: a paused session is still interactive.
+      expect(session.stop).not.toHaveBeenCalled()
+
+      expect(service.setStreamVisibility('emulator-5554', 'viewer-1', true)).toEqual({ paused: false })
+      expect(session.requestKeyFrame).toHaveBeenCalled()
+      session.emitPacket()
+      expect(collectPackets(mocks.broadcast)).toHaveLength(1)
+
+      service.stopStream('viewer-1')
+    })
+
+    it('keeps relaying while at least one viewer is visible', async () => {
+      const { session } = fakeScrcpySession()
+      mocks.openScrcpy.mockResolvedValue(session)
+
+      service.startStream('emulator-5554', 'viewer-1')
+      service.startStream('emulator-5554', 'viewer-2')
+      await vi.waitFor(() =>
+        expect(mocks.broadcast).toHaveBeenCalledWith(
+          'android.stream_mode',
+          expect.objectContaining({ deviceId: 'emulator-5554', mode: 'video' })
+        )
+      )
+      mocks.broadcast.mockClear()
+
+      expect(service.setStreamVisibility('emulator-5554', 'viewer-1', false)).toEqual({ paused: false })
+      session.emitPacket()
+      expect(collectPackets(mocks.broadcast)).toHaveLength(1)
+
+      service.stopStream('viewer-1', 'emulator-5554')
+      service.stopStream('viewer-2', 'emulator-5554')
+    })
+
     it('falls back to snapshot polling when the scrcpy session cannot start', async () => {
       mocks.openScrcpy.mockRejectedValue(new Error('device does not support app_process'))
 

@@ -4,6 +4,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useIpcOn } from '@renderer/ipc'
 import type { AndroidVideoPacket } from '@shared/ipc/schemas/android'
 
+import { LatestFrameScheduler } from './stream/latestFrameScheduler'
+
 /**
  * Fallback codec string. The real one is derived from the SPS the server sends in the
  * config packet; this only covers the window before that packet arrives.
@@ -31,7 +33,8 @@ export interface AndroidVideoSurfaceState {
 }
 
 interface VideoSink {
-  write: (packet: AndroidVideoPacket) => void
+  /** Resolves when the sink is ready for the next packet; `void` means it never blocks. */
+  write: (packet: AndroidVideoPacket) => Promise<void> | void
   dispose: () => void
 }
 
@@ -54,7 +57,6 @@ function createWebCodecsSink(
   let config: Uint8Array | null = null
   let pending: VideoFrame | null = null
   let raf = 0
-  let painted = 0
 
   const paint = () => {
     const frame = pending
@@ -64,9 +66,6 @@ function createWebCodecsSink(
       if (canvas.height !== frame.displayHeight) canvas.height = frame.displayHeight
       canvas.getContext('2d')?.drawImage(frame, 0, 0)
       frame.close()
-      painted += 1
-      // Diagnostics for E2E/debugging without a React render per frame.
-      canvas.dataset.decodedFrames = String(painted)
     }
     raf = requestAnimationFrame(paint)
   }
@@ -119,7 +118,11 @@ function createWebCodecsSink(
       }
       try {
         active.decode(
-          new EncodedVideoChunk({ type: packet.keyframe ? 'key' : 'delta', timestamp: packet.pts * 1000, data: payload })
+          new EncodedVideoChunk({
+            type: packet.keyframe ? 'key' : 'delta',
+            timestamp: packet.pts * 1000,
+            data: payload
+          })
         )
       } catch {
         reset()
@@ -151,7 +154,7 @@ function createTinyH264Sink(
   }
 
   return {
-    write: (packet) => {
+    write: (packet): Promise<void> | void => {
       if (disposed) return
       try {
         const instance = ensure()
@@ -164,15 +167,17 @@ function createTinyH264Sink(
             ? { type: 'configuration', data: packet.data }
             : { type: 'data', data: packet.data, keyframe: packet.keyframe, pts: BigInt(packet.pts) * 1000n }
         // Serialize writes: the decoder's writable is async, and postMessage order must hold.
+        // Returning the chain is what lets the scheduler hold at most one frame in flight.
         chain = chain
           .then(() => writer!.write(chunk))
           .catch(() => undefined)
           .then(() => {
             if (instance.width > 0) onSize({ width: instance.width, height: instance.height })
-            canvas.dataset.decodedFrames = String(instance.framesRendered)
           })
+        return chain
       } catch {
         disposed = true
+        return
       }
     },
     dispose: () => {
@@ -194,19 +199,50 @@ function createTinyH264Sink(
 export function useAndroidVideoSurface(deviceId: string | null, enabled: boolean): AndroidVideoSurfaceState {
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const sinkRef = useRef<VideoSink | null>(null)
+  const schedulerRef = useRef<LatestFrameScheduler | null>(null)
+  const lastPublishRef = useRef(0)
   const [mode, setMode] = useState<AndroidStreamMode | null>(null)
   const [size, setSize] = useState<{ width: number; height: number } | null>(null)
+  // Session bookkeeping lives in refs: a frame cannot afford a React render per packet.
+  // `epoch` identifies the stream session, `seq` orders packets inside it.
+  const epochRef = useRef(0)
+  const seqRef = useRef(-1)
+  const droppedRef = useRef(0)
   const supported = typeof VideoDecoder !== 'undefined' || typeof Worker !== 'undefined'
 
   const handleSize = useCallback((next: { width: number; height: number }) => {
-    setSize((current) =>
-      current && current.width === next.width && current.height === next.height ? current : next
-    )
+    setSize((current) => (current && current.width === next.width && current.height === next.height ? current : next))
   }, [])
 
   const disposeSink = useCallback(() => {
+    schedulerRef.current?.dispose()
+    schedulerRef.current = null
     sinkRef.current?.dispose()
     sinkRef.current = null
+  }, [])
+
+  const recordDropped = useCallback(() => {
+    droppedRef.current += 1
+    // Diagnostics only: E2E reads this to prove stale output never reaches the decoder.
+    if (canvasRef.current) canvasRef.current.dataset.droppedFrames = String(droppedRef.current)
+  }, [])
+
+  /**
+   * Counters are published to `dataset` at most twice a second: writing per frame costs an
+   * allocation on every packet just to keep a number that nobody samples faster than that.
+   */
+  const publishStats = useCallback(() => {
+    const canvas = canvasRef.current
+    const scheduler = schedulerRef.current
+    if (!canvas || !scheduler) return
+    const now = performance.now()
+    if (now - lastPublishRef.current < 500) return
+    lastPublishRef.current = now
+    canvas.dataset.decodedFrames = String(scheduler.stats.written)
+    canvas.dataset.schedulerDropped = String(scheduler.stats.dropped)
+    canvas.dataset.schedulerDepth = String(scheduler.depth)
+    canvas.dataset.schedulerMaxDepth = String(scheduler.stats.maxDepth)
+    canvas.dataset.schedulerIntervalMs = String(Math.round(scheduler.stats.lastIntervalMs))
   }, [])
 
   const handlePacket = useCallback(
@@ -221,9 +257,13 @@ export function useAndroidVideoSurface(deviceId: string | null, enabled: boolean
             ? createWebCodecsSink(canvas, handleSize)
             : createTinyH264Sink(canvas, handleSize)
       }
-      sinkRef.current.write(packet)
+      if (!schedulerRef.current) {
+        schedulerRef.current = new LatestFrameScheduler((next) => sinkRef.current?.write(next))
+      }
+      schedulerRef.current.push(packet)
+      publishStats()
     },
-    [handleSize, supported]
+    [handleSize, publishStats, supported]
   )
 
   useIpcOn('android.video_packet', (packet) => {

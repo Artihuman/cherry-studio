@@ -163,6 +163,27 @@ export function useAndroidEmulator({ active }: UseAndroidEmulatorOptions) {
     }
   }, [active, activeDeviceId, selectedDevice?.state, viewerId])
 
+  // Visibility gating: when the window is minimised (or the document is otherwise hidden)
+  // nobody can see the frames, so the main process stops relaying them instead of streaming
+  // into a void. The session survives, so coming back costs one keyframe, not a restart.
+  useEffect(() => {
+    if (!active || !activeDeviceId) return
+    const report = (visible: boolean) => {
+      void ipcApi
+        .request('android.set_stream_visibility', { deviceId: activeDeviceId, viewerId, visible })
+        .catch(() => undefined)
+    }
+    const sync = () => report(document.visibilityState !== 'hidden')
+    sync()
+    document.addEventListener('visibilitychange', sync)
+    return () => {
+      document.removeEventListener('visibilitychange', sync)
+      // The stream is being torn down; make sure a stale "hidden" flag cannot follow the
+      // viewer id into the next session.
+      report(true)
+    }
+  }, [active, activeDeviceId, viewerId])
+
   const clearError = useCallback(() => setError(null), [])
 
   const runAction = useCallback(async <T>(label: string, fn: () => Promise<T>): Promise<T | undefined> => {

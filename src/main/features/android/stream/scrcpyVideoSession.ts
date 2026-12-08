@@ -62,6 +62,8 @@ interface ControlWriter {
   }): Promise<void>
   injectKeyCode(message: { action: number; keyCode: number; repeat: number; metaState: number }): Promise<void>
   injectText(text: string): Promise<void>
+  /** Control message 15: restart the video stream, so the encoder emits a keyframe. */
+  resetVideo(): Promise<void>
 }
 
 // AndroidMotionEventAction / AndroidKeyEventAction / AndroidMotionEventButton values.
@@ -190,6 +192,23 @@ export class ScrcpyVideoSession {
       return true
     } catch (error) {
       logger.debug('scrcpy text injection failed, falling back to adb input', { deviceId: this.deviceId, error })
+      return false
+    }
+  }
+
+  /**
+   * Asks the device to restart the video stream, which makes the encoder emit a fresh keyframe.
+   * Used when relaying resumes after a pause: the decoder has missed the whole pause window,
+   * so waiting for the next scheduled keyframe can cost a whole GOP.
+   */
+  async requestKeyFrame(): Promise<boolean> {
+    const writer = this.controlWriter()
+    if (!writer) return false
+    try {
+      await writer.resetVideo()
+      return true
+    } catch (error) {
+      logger.debug('scrcpy resetVideo failed', { deviceId: this.deviceId, error })
       return false
     }
   }

@@ -473,6 +473,17 @@ export const androidRequestSchemas = {
     }),
     output: z.void()
   }),
+  // Visibility gating: a hidden viewer stops receiving packets, so a minimised window costs
+  // nothing on the wire. The session and its control socket stay alive; `paused` says whether
+  // every viewer is hidden.
+  'android.set_stream_visibility': defineRoute({
+    input: z.strictObject({
+      deviceId: deviceIdInput,
+      viewerId: z.string().min(1).max(128),
+      visible: z.boolean()
+    }),
+    output: z.object({ paused: z.boolean() })
+  }),
   'android.get_controls': defineRoute({
     input: z.void(),
     output: z.array(androidControlStateSchema)

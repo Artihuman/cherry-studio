@@ -68,6 +68,8 @@ export const androidHandlers: IpcHandlersFor<typeof androidRequestSchemas> = {
     application.get('AndroidEmulatorService').startStream(deviceId, viewerId, intervalMs),
   'android.stop_stream': async ({ deviceId, viewerId }) =>
     application.get('AndroidEmulatorService').stopStream(viewerId, deviceId),
+  'android.set_stream_visibility': async ({ deviceId, viewerId, visible }) =>
+    application.get('AndroidEmulatorService').setStreamVisibility(deviceId, viewerId, visible),
   'android.get_controls': async () => application.get('AndroidEmulatorService').getControls(),
   'android.stop_agent_control': async ({ deviceId }) =>
     application.get('AndroidEmulatorService').stopAgentControl(deviceId),

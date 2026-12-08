@@ -177,6 +177,12 @@ interface StreamSession {
   failures: number
   /** `starting` until the scrcpy transport either comes up (`video`) or gives up (`snapshot`). */
   mode: 'starting' | 'video' | 'snapshot'
+  /** Viewers that reported themselves hidden; when all of them are, relaying stops. */
+  hidden: Set<string>
+  /** True while every viewer is hidden: packets are dropped at the source, not buffered. */
+  paused: boolean
+  /** Packets not relayed because the session was paused; diagnostics only. */
+  gatedPackets: number
   video?: ScrcpyVideoSession
   /** Device pixels, learned from the seed capture; input needs it to rescale coordinates. */
   deviceSize?: { width: number; height: number }
@@ -1572,14 +1578,49 @@ export class AndroidEmulatorService extends BaseService {
         inFlight: false,
         stopped: false,
         failures: 0,
-        mode: 'starting'
+        mode: 'starting',
+        hidden: new Set(),
+        paused: false,
+        gatedPackets: 0
       }
       this.streams.set(deviceId, session)
       void this.startVideoStream(session)
       return
     }
     session.viewers.add(viewerId)
+    session.hidden.delete(viewerId)
+    session.paused = false
     session.intervalMs = Math.min(session.intervalMs, intervalMs)
+  }
+
+  /**
+   * Visibility gating. When every viewer of a session is hidden (window minimised, app in the
+   * background) there is no one to paint the frames, so relaying stops at the source instead of
+   * buffering them. The session and its control socket stay up, so input keeps working and the
+   * resume path costs one keyframe rather than a full restart.
+   */
+  setStreamVisibility(deviceId: string, viewerId: string, visible: boolean): { paused: boolean } {
+    const session = this.streams.get(deviceId)
+    if (!session) return { paused: false }
+    if (visible) session.hidden.delete(viewerId)
+    else session.hidden.add(viewerId)
+
+    const paused = session.viewers.size > 0 && [...session.viewers].every((viewer) => session.hidden.has(viewer))
+    if (paused === session.paused) return { paused }
+
+    session.paused = paused
+    logger.info(paused ? 'Android stream paused (no visible viewer)' : 'Android stream resumed', {
+      deviceId,
+      viewers: session.viewers.size,
+      gatedPackets: session.gatedPackets
+    })
+    if (!paused) {
+      // The decoder has missed the whole pause window, so the next delta frame is useless;
+      // ask the encoder for a fresh keyframe instead of waiting up to a GOP for one.
+      void session.video?.requestKeyFrame()
+      session.gatedPackets = 0
+    }
+    return { paused }
   }
 
   /**
@@ -1613,7 +1654,20 @@ export class AndroidEmulatorService extends BaseService {
       video.on({
         onPacket: (packet) => {
           if (this.destroyed || session.stopped || session.viewers.size === 0) return
-          application.get('IpcApiService').broadcast('android.video_packet', packet)
+          if (session.paused) {
+            // Dropped here rather than buffered: a frame nobody can see is worth nothing, and
+            // keeping it would just move the backlog from the renderer into the main process.
+            session.gatedPackets += 1
+            return
+          }
+          // Stamp the session onto every chunk: the renderer drops anything whose epoch is
+          // older than the one it is decoding, which is what stops a reconnected or
+          // dead-session stream from repainting the pane.
+          application.get('IpcApiService').broadcast('android.video_packet', {
+            ...packet,
+            epoch: session.epoch,
+            seq: session.seq++
+          })
         },
         onSize: (size) => {
           if (this.destroyed || session.stopped) return
@@ -1733,6 +1787,13 @@ export class AndroidEmulatorService extends BaseService {
 
   private async captureAndBroadcastFrame(session: StreamSession): Promise<void> {
     if (this.destroyed || session.stopped || session.inFlight || session.viewers.size === 0) return
+    if (session.paused) {
+      // Polling a hidden pane still costs a `screencap` round trip every second; skip the
+      // capture and let the timer poll again, so a resume gets a fresh frame quickly.
+      session.gatedPackets += 1
+      this.scheduleNextFrame(session, session.intervalMs)
+      return
+    }
     session.inFlight = true
     const started = Date.now()
     try {

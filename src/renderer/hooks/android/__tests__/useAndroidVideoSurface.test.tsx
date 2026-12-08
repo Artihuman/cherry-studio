@@ -72,6 +72,8 @@ const SPS_CONFIG = new Uint8Array([0, 0, 0, 1, 0x67, 0x42, 0xe0, 0x1e, 0xaa, 0xb
 const KEY_FRAME = new Uint8Array([0, 0, 0, 1, 0x65, 0x11, 0x22])
 const DELTA_FRAME = new Uint8Array([0, 0, 0, 1, 0x41, 0x33])
 
+let seq = 0
+
 function Harness({ deviceId = 'emulator-5554' }: { deviceId?: string }) {
   const { mode, size, canvasRef, supported } = useAndroidVideoSurface(deviceId, true)
   return (
@@ -86,6 +88,13 @@ function Harness({ deviceId = 'emulator-5554' }: { deviceId?: string }) {
 }
 
 function pushPacket(packet: Record<string, unknown>) {
+  seq += 1
+  act(() => {
+    ipcListeners.get('android.video_packet')?.({ deviceId: 'emulator-5554', epoch: 1, seq: seq - 1, ...packet })
+  })
+}
+
+function pushRawPacket(packet: Record<string, unknown>) {
   act(() => {
     ipcListeners.get('android.video_packet')?.({ deviceId: 'emulator-5554', ...packet })
   })
@@ -97,6 +106,7 @@ describe('useAndroidVideoSurface', () => {
     FakeDecoder.instances = []
     tiny.writes.length = 0
     tiny.instances = 0
+    seq = 0
     vi.stubGlobal('VideoDecoder', FakeDecoder)
     vi.stubGlobal('EncodedVideoChunk', FakeChunk)
   })
@@ -173,6 +183,56 @@ describe('useAndroidVideoSurface', () => {
     expect(getByTestId('size').textContent).toBe('none')
   })
 
+  it('drops packets from a session that has already been replaced', () => {
+    render(<Harness />)
+
+    // Session 2 takes ownership of the decoder.
+    pushRawPacket({ epoch: 2, seq: 0, kind: 'config', keyframe: false, pts: 0, data: SPS_CONFIG })
+    pushRawPacket({ epoch: 2, seq: 1, kind: 'data', keyframe: true, pts: 2, data: KEY_FRAME })
+    expect(FakeDecoder.instances).toHaveLength(1)
+    const decoder = FakeDecoder.instances[0]
+    expect(decoder.chunks).toHaveLength(1)
+
+    // A packet from the previous session must not reach the decoder at all.
+    pushRawPacket({ epoch: 1, seq: 9, kind: 'data', keyframe: true, pts: 3, data: KEY_FRAME })
+    expect(decoder.chunks).toHaveLength(1)
+    const canvas = document.querySelector('[data-testid="canvas"]') as HTMLCanvasElement
+    expect(canvas.dataset.droppedFrames).toBe('1')
+  })
+
+  it('drops a new session and re-arms the decoder instead of reusing the old one', () => {
+    render(<Harness />)
+    pushRawPacket({ epoch: 1, seq: 0, kind: 'config', keyframe: false, pts: 0, data: SPS_CONFIG })
+    pushRawPacket({ epoch: 1, seq: 1, kind: 'data', keyframe: true, pts: 2, data: KEY_FRAME })
+    const first = FakeDecoder.instances[0]
+
+    // A restarted encoder owns a new epoch: the old decoder is closed, not fed.
+    pushRawPacket({ epoch: 2, seq: 0, kind: 'config', keyframe: false, pts: 0, data: SPS_CONFIG })
+    expect(first.state).toBe('closed')
+
+    pushRawPacket({ epoch: 2, seq: 1, kind: 'data', keyframe: true, pts: 5, data: KEY_FRAME })
+    expect(FakeDecoder.instances).toHaveLength(2)
+    expect(FakeDecoder.instances[1].chunks).toHaveLength(1)
+  })
+
+  it('drops replayed and out-of-order packets within one session', () => {
+    render(<Harness />)
+    pushRawPacket({ epoch: 1, seq: 0, kind: 'config', keyframe: false, pts: 0, data: SPS_CONFIG })
+    pushRawPacket({ epoch: 1, seq: 1, kind: 'data', keyframe: true, pts: 2, data: KEY_FRAME })
+    const decoder = FakeDecoder.instances[0]
+
+    // Same seq again (a replayed packet) and an older seq both lose.
+    pushRawPacket({ epoch: 1, seq: 1, kind: 'data', keyframe: true, pts: 2, data: KEY_FRAME })
+    pushRawPacket({ epoch: 1, seq: 0, kind: 'data', keyframe: true, pts: 2, data: KEY_FRAME })
+    expect(decoder.chunks).toHaveLength(1)
+
+    // In-order delta still decodes, so the guard is not a freeze.
+    pushRawPacket({ epoch: 1, seq: 2, kind: 'data', keyframe: false, pts: 4, data: DELTA_FRAME })
+    expect(decoder.chunks).toHaveLength(2)
+    const canvas = document.querySelector('[data-testid="canvas"]') as HTMLCanvasElement
+    expect(canvas.dataset.droppedFrames).toBe('2')
+  })
+
   it('falls back to the WASM decoder when the window has no WebCodecs', async () => {
     // The main window runs with webSecurity disabled, which removes VideoDecoder; the WASM
     // path must still take every packet, in order, with config first.
@@ -182,7 +242,16 @@ describe('useAndroidVideoSurface', () => {
 
     pushPacket({ kind: 'data', keyframe: true, pts: 1, data: KEY_FRAME })
     pushPacket({ kind: 'config', keyframe: false, pts: 0, data: SPS_CONFIG })
+    // The scheduler coalesces a synchronous burst down to the newest waiting frame, which is
+    // what keeps the decoder from falling behind. Packets arrive one task apart in reality,
+    // so settle between them to assert the ordering contract rather than burst behaviour.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
     pushPacket({ kind: 'data', keyframe: true, pts: 2, data: KEY_FRAME })
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
     pushPacket({ kind: 'data', keyframe: false, pts: 3, data: DELTA_FRAME })
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 0))
