@@ -344,23 +344,37 @@ export const androidRequestSchemas = {
   'android.install_apk': defineRoute({
     input: z.strictObject({
       deviceId: deviceIdInput,
-      apkPath: z.string().min(1)
+      apkPath: z.string().min(1),
+      /** Optional supply-chain check: the file must hash to this before adb is invoked. */
+      expectedSha256: z
+        .string()
+        .regex(/^[a-fA-F0-9]{64}$/)
+        .optional(),
+      /** Allow installing over a newer version (`adb install -d`). Default false. */
+      allowDowngrade: z.boolean().optional()
     }),
     output: z.object({
       installed: z.boolean(),
       apkPath: z.string(),
-      output: z.string()
+      output: z.string(),
+      sha256: z.string().optional()
     })
   }),
   'android.install_apk_url': defineRoute({
     input: z.strictObject({
       deviceId: deviceIdInput,
-      url: z.url()
+      url: z.url(),
+      expectedSha256: z
+        .string()
+        .regex(/^[a-fA-F0-9]{64}$/)
+        .optional(),
+      allowDowngrade: z.boolean().optional()
     }),
     output: z.object({
       installed: z.boolean(),
       apkPath: z.string(),
-      output: z.string()
+      output: z.string(),
+      sha256: z.string().optional()
     })
   }),
   'android.launch_app': defineRoute({
@@ -572,6 +586,16 @@ export const androidRequestSchemas = {
       remotePath: z.string().min(1).max(512)
     }),
     output: z.object({ localPath: z.string() })
+  }),
+  // Opens a file already on the device with whatever app registered for its type. `opened:
+  // false` is a legitimate answer (Android blocks file:// for modern apps), not an error.
+  'android.open_file': defineRoute({
+    input: z.strictObject({
+      deviceId: deviceIdInput,
+      remotePath: z.string().min(1).max(512),
+      mimeType: z.string().min(1).max(128).optional()
+    }),
+    output: z.object({ opened: z.boolean(), message: z.string() })
   }),
   'android.run_macro': defineRoute({
     input: z.strictObject({

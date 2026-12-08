@@ -938,6 +938,7 @@
   "androidEmulator.screenshot": "Capture screenshot",
   "androidEmulator.sendText": "Send text",
   "androidEmulator.sharedFolder.empty": "Shared folder (/sdcard/Download/CherryShared) is empty",
+  "androidEmulator.sharedFolder.open": "Open {{name}} on device",
   "androidEmulator.sharedFolder.pull": "Pull {{name}}",
   "androidEmulator.sharedFolder.push": "Push File",
   "androidEmulator.sharedFolder.refresh": "Refresh shared folder",

@@ -36,10 +36,12 @@ export const androidHandlers: IpcHandlersFor<typeof androidRequestSchemas> = {
   },
   'android.list_packages': async ({ deviceId, includeSystem }) =>
     application.get('AndroidEmulatorService').listPackagesDirect(deviceId, includeSystem),
-  'android.install_apk': async ({ deviceId, apkPath }) =>
-    application.get('AndroidEmulatorService').installApkDirect(deviceId, apkPath),
-  'android.install_apk_url': async ({ deviceId, url }) =>
-    application.get('AndroidEmulatorService').installApkFromUrlDirect(deviceId, url),
+  'android.install_apk': async ({ deviceId, apkPath, expectedSha256, allowDowngrade }) =>
+    application.get('AndroidEmulatorService').installApkDirect(deviceId, apkPath, { expectedSha256, allowDowngrade }),
+  'android.install_apk_url': async ({ deviceId, url, expectedSha256, allowDowngrade }) =>
+    application
+      .get('AndroidEmulatorService')
+      .installApkFromUrlDirect(deviceId, url, { expectedSha256, allowDowngrade }),
   'android.launch_app': async ({ deviceId, packageName }) =>
     application.get('AndroidEmulatorService').launchAppDirect(deviceId, packageName),
   'android.stop_app': async ({ deviceId, packageName }) =>
@@ -114,6 +116,8 @@ export const androidHandlers: IpcHandlersFor<typeof androidRequestSchemas> = {
   },
   'android.pull_shared_file': async ({ deviceId, remotePath }) =>
     application.get('AndroidEmulatorService').pullSharedFileDirect(deviceId, remotePath),
+  'android.open_file': async ({ deviceId, remotePath, mimeType }) =>
+    application.get('AndroidEmulatorService').openFileDirect(deviceId, remotePath, mimeType),
   'android.run_macro': async ({ deviceId, steps, repeat }) =>
     application.get('AndroidEmulatorService').runMacroDirect(deviceId, steps, repeat)
 }

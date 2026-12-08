@@ -179,6 +179,7 @@ export function AndroidEmulatorPane({ active, toolbarActions }: AndroidEmulatorP
     loadSharedFiles,
     pushSharedFile,
     pullSharedFile,
+    openFile,
     runMacro
   } = useAndroidEmulator({ active })
 
@@ -1328,6 +1329,7 @@ export function AndroidEmulatorPane({ active, toolbarActions }: AndroidEmulatorP
           onRefreshSharedFiles={() => loadSharedFiles()}
           onPushSharedFile={() => pushSharedFile()}
           onPullSharedFile={pullSharedFile}
+          onOpenSharedFile={(remotePath) => openFile(remotePath)}
         />
       )}
     </div>

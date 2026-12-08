@@ -26,12 +26,14 @@ import type {
 } from '@shared/ipc/schemas/android'
 
 import {
+  classifyShellCommand,
   clearAppData,
   installApk,
   installApkFromUrl,
   launchApp,
   listPackages,
   openAppInfo,
+  openFileOnDevice,
   pullFile,
   pushFile,
   runDeviceShell,
@@ -87,6 +89,14 @@ const logger = loggerService.withContext('AndroidEmulatorService')
 
 const AI_OBSERVE_MAX_WIDTH = 720
 const STREAM_MAX_WIDTH = 540
+/** Audit lines keep enough of the command to be useful and none of a possible credential. */
+const AUDIT_COMMAND_CHARS = 400
+
+function truncateForAudit(command: string): string {
+  const oneLine = command.replace(/\s+/g, ' ').trim()
+  const redacted = oneLine.replace(/((?:token|password|passwd|secret|api[_-]?key)\s*[=:]\s*)(\S+)/gi, '$1***')
+  return redacted.length <= AUDIT_COMMAND_CHARS ? redacted : `${redacted.slice(0, AUDIT_COMMAND_CHARS)}…`
+}
 const DEFAULT_STREAM_INTERVAL_MS = 120
 const MAX_SHELL_OUTPUT_CHARS = 32_000
 // How long startAvd waits for the guest before answering with `pendingBoot`.
@@ -1130,9 +1140,21 @@ export class AndroidEmulatorService extends BaseService {
     const signal = this.assertAgentControlAllowed(deviceId, owner)
     const adbPath = await this.requireAdbPath(signal)
     return this.getMutex(deviceId).runExclusive(async () => {
-      const output = await runDeviceShell(adbPath, deviceId, command, signal)
-      if (output.length <= MAX_SHELL_OUTPUT_CHARS) return output
-      return `${output.slice(0, MAX_SHELL_OUTPUT_CHARS)}\n... (truncated at ${MAX_SHELL_OUTPUT_CHARS} chars)`
+      // Device shell runs as a privileged user on emulator images, so every command is audited:
+      // what ran, how dangerous it looked, how long it took, and whether it failed.
+      const risk = classifyShellCommand(command)
+      const startedAt = Date.now()
+      const audit = { deviceId, risk, command: truncateForAudit(command) }
+      try {
+        const output = await runDeviceShell(adbPath, deviceId, command, signal)
+        logger.info('device shell executed', { ...audit, ms: Date.now() - startedAt, bytes: output.length })
+        if (output.length <= MAX_SHELL_OUTPUT_CHARS) return output
+        return `${output.slice(0, MAX_SHELL_OUTPUT_CHARS)}\n... (truncated at ${MAX_SHELL_OUTPUT_CHARS} chars)`
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error)
+        logger.warn('device shell failed', { ...audit, ms: Date.now() - startedAt, error: message })
+        throw error
+      }
     })
   }
 
@@ -1150,12 +1172,12 @@ export class AndroidEmulatorService extends BaseService {
   async installApkDirect(
     deviceId: string,
     apkPath: string,
-    signal?: AbortSignal
-  ): Promise<{ installed: boolean; apkPath: string; output: string }> {
-    const adbPath = await this.requireAdbPath(signal)
+    options: { expectedSha256?: string; allowDowngrade?: boolean; signal?: AbortSignal } = {}
+  ): Promise<{ installed: boolean; apkPath: string; output: string; sha256: string }> {
+    const adbPath = await this.requireAdbPath(options.signal)
     return this.getMutex(deviceId).runExclusive(async () => {
       this.snapshots.delete(deviceId)
-      const res = await installApk(adbPath, deviceId, apkPath, signal)
+      const res = await installApk(adbPath, deviceId, apkPath, options)
       return { installed: true, ...res }
     })
   }
@@ -1163,13 +1185,27 @@ export class AndroidEmulatorService extends BaseService {
   async installApkFromUrlDirect(
     deviceId: string,
     url: string,
-    signal?: AbortSignal
-  ): Promise<{ installed: boolean; apkPath: string; output: string }> {
-    const adbPath = await this.requireAdbPath(signal)
+    options: { expectedSha256?: string; allowDowngrade?: boolean; signal?: AbortSignal } = {}
+  ): Promise<{ installed: boolean; apkPath: string; output: string; sha256: string }> {
+    const adbPath = await this.requireAdbPath(options.signal)
     return this.getMutex(deviceId).runExclusive(async () => {
       this.snapshots.delete(deviceId)
-      const res = await installApkFromUrl(adbPath, deviceId, url, signal)
+      const res = await installApkFromUrl(adbPath, deviceId, url, options)
       return { installed: true, ...res }
+    })
+  }
+
+  async openFileDirect(
+    deviceId: string,
+    remotePath: string,
+    mimeType?: string,
+    signal?: AbortSignal
+  ): Promise<{ opened: boolean; message: string }> {
+    const adbPath = await this.requireAdbPath(signal)
+    return this.getMutex(deviceId).runExclusive(async () => {
+      // Opening an app changes the foreground, so any cached hierarchy belongs to the old screen.
+      this.snapshots.delete(deviceId)
+      return openFileOnDevice(adbPath, deviceId, remotePath, mimeType, signal)
     })
   }
 

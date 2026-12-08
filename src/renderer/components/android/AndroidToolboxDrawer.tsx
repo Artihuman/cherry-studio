@@ -3,6 +3,7 @@ import {
   Camera,
   ClipboardPaste,
   Download,
+  ExternalLink,
   FolderUp,
   Gamepad2,
   Globe,
@@ -74,6 +75,7 @@ export interface AndroidToolboxDrawerProps {
   onRefreshSharedFiles: () => Promise<unknown>
   onPushSharedFile: () => Promise<unknown>
   onPullSharedFile: (remotePath: string) => Promise<unknown>
+  onOpenSharedFile: (remotePath: string) => Promise<unknown>
 }
 
 export function AndroidToolboxDrawer({
@@ -106,7 +108,8 @@ export function AndroidToolboxDrawer({
   onStopLiveStream,
   onRefreshSharedFiles,
   onPushSharedFile,
-  onPullSharedFile
+  onPullSharedFile,
+  onOpenSharedFile
 }: AndroidToolboxDrawerProps) {
   const { t } = useTranslation()
   const [tab, setTab] = useState<ToolboxTab>('gaming')
@@ -623,15 +626,26 @@ export function AndroidToolboxDrawer({
                     <div key={file.path} className="flex items-center gap-1.5 py-1">
                       <span className="min-w-0 flex-1 truncate font-mono text-foreground">{file.name}</span>
                       {!file.isDirectory && (
-                        <Button
-                          type="button"
-                          size="icon-sm"
-                          variant="ghost"
-                          disabled={busy}
-                          aria-label={t('androidEmulator.sharedFolder.pull', { name: file.name })}
-                          onClick={() => void onPullSharedFile(file.path)}>
-                          <Download className="size-3 text-muted-foreground" />
-                        </Button>
+                        <>
+                          <Button
+                            type="button"
+                            size="icon-sm"
+                            variant="ghost"
+                            disabled={busy}
+                            aria-label={t('androidEmulator.sharedFolder.open', { name: file.name })}
+                            onClick={() => void onOpenSharedFile(file.path)}>
+                            <ExternalLink className="size-3 text-muted-foreground" />
+                          </Button>
+                          <Button
+                            type="button"
+                            size="icon-sm"
+                            variant="ghost"
+                            disabled={busy}
+                            aria-label={t('androidEmulator.sharedFolder.pull', { name: file.name })}
+                            onClick={() => void onPullSharedFile(file.path)}>
+                            <Download className="size-3 text-muted-foreground" />
+                          </Button>
+                        </>
                       )}
                     </div>
                   ))}

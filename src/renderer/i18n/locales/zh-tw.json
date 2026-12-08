@@ -938,6 +938,7 @@
   "androidEmulator.screenshot": "擷取螢幕",
   "androidEmulator.sendText": "傳送文字",
   "androidEmulator.sharedFolder.empty": "共用資料夾 (/sdcard/Download/CherryShared) 為空",
+  "androidEmulator.sharedFolder.open": "在裝置上開啟 {{name}}",
   "androidEmulator.sharedFolder.pull": "拉取 {{name}}",
   "androidEmulator.sharedFolder.push": "推送檔案",
   "androidEmulator.sharedFolder.refresh": "重新整理共用資料夾",

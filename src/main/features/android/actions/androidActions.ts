@@ -11,6 +11,7 @@ import { application } from '@application'
 import type { AndroidKeyCode, AndroidPackageInfo } from '@shared/ipc/schemas/android'
 
 import { execBinaryText, validateApkPath } from '../adb/adbClient'
+import { verifyApk } from './apkVerifier'
 
 const ANDROID_KEY_CODES: Record<AndroidKeyCode, string> = {
   HOME: 'KEYCODE_HOME',
@@ -28,6 +29,29 @@ const ANDROID_KEY_CODES: Record<AndroidKeyCode, string> = {
 }
 
 const PACKAGE_NAME_RE = /^[a-zA-Z0-9_]+(\.[a-zA-Z0-9_]+)+$/
+
+/**
+ * Shell commands are executed with the device shell user, which on emulator images is close
+ * to root. The audit trail needs to say how dangerous a command looked, not just that one ran.
+ */
+export type ShellRisk = 'normal' | 'sensitive' | 'destructive'
+
+const DESTRUCTIVE_PATTERNS = [
+  /^(?:su|reboot|shutdown)\b/i,
+  /\brm\s+-[rf]/i,
+  /\bpm\s+(?:clear|uninstall)\b/i,
+  /\b(?:mkfs|dd)\b/i,
+  /\bfactory\s*reset\b/i,
+  /\bsettings\s+put\b/i,
+  /\bam\s+(?:force-stop|broadcast)\b/i,
+  /[;&|]{1,2}\s*(?:su|rm|reboot)\b/i
+]
+
+export function classifyShellCommand(command: string): ShellRisk {
+  if (DESTRUCTIVE_PATTERNS.some((pattern) => pattern.test(command))) return 'destructive'
+  if (/\b(?:pm|am|settings|content|svc|dumpsys|input)\b/i.test(command)) return 'sensitive'
+  return 'normal'
+}
 
 export function validatePackageName(packageName: string): string {
   const trimmed = packageName.trim()
@@ -177,22 +201,72 @@ export function parsePackageList(stdout: string): string[] {
   return packages
 }
 
+export interface InstallApkOptions {
+  /** Default true: keep the existing `-r` (replace, keep data) behaviour. */
+  reinstall?: boolean
+  /** Default false: allow installing over a newer version (`-d`). */
+  allowDowngrade?: boolean
+  /** When set, the file on disk must hash to this value before adb is invoked. */
+  expectedSha256?: string
+  signal?: AbortSignal
+}
+
+function isAbortSignal(value: unknown): value is AbortSignal {
+  return !!value && typeof (value as AbortSignal).addEventListener === 'function'
+}
+
+/** Maps adb's install output onto a stable code so the pane and the AI can explain a failure. */
+export function classifyInstallOutput(output: string): string {
+  const text = output.toUpperCase()
+  if (text.includes('INSTALL_FAILED_VERSION_DOWNGRADE')) return 'VERSION_DOWNGRADE'
+  if (text.includes('INSTALL_FAILED_ALREADY_EXISTS')) return 'ALREADY_EXIST'
+  if (text.includes('INSTALL_FAILED_UPDATE_INCOMPATIBLE') || text.includes('INSTALL_FAILED_SHARED_USER_INCOMPATIBLE')) {
+    return 'SIGNATURE_MISMATCH'
+  }
+  if (text.includes('INSTALL_FAILED_INSUFFICIENT_STORAGE') || text.includes('NO SPACE LEFT'))
+    return 'INSUFFICIENT_STORAGE'
+  if (text.includes('INSTALL_PARSE_FAILED')) return 'PARSE_FAILED'
+  if (text.includes('INSTALL_FAILED_INVALID_APK') || text.includes('INSTALL_FAILED_INVALID_URI')) return 'INVALID_APK'
+  return 'UNKNOWN'
+}
+
 export async function installApk(
   adbPath: string,
   deviceId: string,
   apkPath: string,
-  signal?: AbortSignal
-): Promise<{ apkPath: string; output: string }> {
+  optionsOrSignal: InstallApkOptions | AbortSignal = {}
+): Promise<{ apkPath: string; output: string; sha256: string }> {
+  const options: InstallApkOptions = isAbortSignal(optionsOrSignal) ? { signal: optionsOrSignal } : optionsOrSignal
   const resolved = validateApkPath(apkPath)
-  const result = await execBinaryText(adbPath, ['-s', deviceId, 'install', '-r', resolved], {
-    timeoutMs: 120_000,
-    signal
-  })
-  const output = `${result.stdout}\n${result.stderr}`.trim()
-  if (!output.includes('Success')) {
-    throw new Error(output || 'APK installation failed')
+
+  // Verify before touching the device: a truncated or mis-hashed file otherwise costs a 120 s
+  // adb round trip and comes back as an opaque parse error.
+  const verification = await verifyApk(resolved, options.expectedSha256)
+  if (!verification.ok) {
+    throw new Error(`APK rejected (${verification.reason}): ${verification.message}`)
   }
-  return { apkPath: resolved, output }
+
+  const args = ['-s', deviceId, 'install']
+  if (options.reinstall !== false) args.push('-r')
+  if (options.allowDowngrade) args.push('-d')
+  args.push(resolved)
+
+  // `adb install` exits non-zero on failure with the reason on stderr, so the classification
+  // has to read the error as well as a successful run — otherwise a signature clash and a
+  // parse error reach the pane as the same opaque string.
+  let output = ''
+  try {
+    const result = await execBinaryText(adbPath, args, { timeoutMs: 120_000, signal: options.signal })
+    output = `${result.stdout}\n${result.stderr}`.trim()
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    if (options.signal?.aborted) throw error
+    throw new Error(`Install failed (${classifyInstallOutput(message)}): ${message}`)
+  }
+  if (!output.includes('Success')) {
+    throw new Error(`Install failed (${classifyInstallOutput(output)}): ${output || 'adb returned no output'}`)
+  }
+  return { apkPath: resolved, output, sha256: verification.sha256 }
 }
 
 export async function uninstallApp(
@@ -286,8 +360,9 @@ export async function installApkFromUrl(
   adbPath: string,
   deviceId: string,
   rawUrl: string,
-  signal?: AbortSignal
-): Promise<{ apkPath: string; output: string }> {
+  optionsOrSignal: InstallApkOptions | AbortSignal = {}
+): Promise<{ apkPath: string; output: string; sha256: string }> {
+  const options: InstallApkOptions = isAbortSignal(optionsOrSignal) ? { signal: optionsOrSignal } : optionsOrSignal
   const parsed = new URL(rawUrl)
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
     throw new Error('Only http:// or https:// APK URLs are supported')
@@ -300,7 +375,7 @@ export async function installApkFromUrl(
     : 'download.apk'
   const localApk = path.join(stageDir, fileName)
   try {
-    const response = await net.fetch(parsed.toString(), { signal })
+    const response = await net.fetch(parsed.toString(), { signal: options.signal })
     if (!response.ok || !response.body) {
       throw new Error(`Failed to download APK (HTTP ${response.status})`)
     }
@@ -308,10 +383,81 @@ export async function installApkFromUrl(
       Readable.fromWeb(response.body as unknown as NodeWebReadableStream<Uint8Array>),
       createWriteStream(localApk)
     )
-    return await installApk(adbPath, deviceId, localApk, signal)
+    // The verification inside installApk runs on the downloaded file, so a short read is
+    // caught here rather than after a 120 s install attempt.
+    return await installApk(adbPath, deviceId, localApk, options)
   } finally {
     await rm(stageDir, { recursive: true, force: true }).catch(() => undefined)
   }
+}
+
+const MIME_BY_EXTENSION: Record<string, string> = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+  '.pdf': 'application/pdf',
+  '.txt': 'text/plain',
+  '.mp4': 'video/mp4',
+  '.mp3': 'audio/mpeg',
+  '.apk': 'application/vnd.android.package-archive'
+}
+
+export function guessMimeType(remotePath: string): string | undefined {
+  const ext = path.extname(remotePath).toLowerCase()
+  return MIME_BY_EXTENSION[ext]
+}
+
+/**
+ * Asks the device to open a file with whatever app registered for its type.
+ *
+ * Android 7+ blocks `file://` for apps targeting API 24+, so this can legitimately fail. The
+ * return value says whether the VIEW intent was accepted instead of throwing, because "pushed
+ * to the shared folder, open it from the device's Files app" is a usable outcome, not an error.
+ */
+export async function openFileOnDevice(
+  adbPath: string,
+  deviceId: string,
+  remotePath: string,
+  mimeType?: string,
+  signal?: AbortSignal
+): Promise<{ opened: boolean; message: string }> {
+  const target = remotePath.startsWith('/') ? remotePath : `/${remotePath}`
+  const args = [
+    '-s',
+    deviceId,
+    'shell',
+    'am',
+    'start',
+    '-a',
+    'android.intent.action.VIEW',
+    '-d',
+    `file://${target}`,
+    '--grant-read-uri-permission',
+    '-f',
+    '0x10000000'
+  ]
+  const mime = mimeType ?? guessMimeType(target)
+  if (mime) args.push('-t', mime)
+
+  let output = ''
+  try {
+    const result = await execBinaryText(adbPath, args, { signal })
+    output = `${result.stdout}${result.stderr}`.trim()
+  } catch (error) {
+    // `am start` exits non-zero with "Error: Activity not started..." when nothing claims the
+    // intent; that is the expected outcome on modern Android, not a transport failure.
+    if (signal?.aborted) throw error
+    output = error instanceof Error ? error.message : String(error)
+  }
+  if (/Error|Exception|unable to find|No Activity/i.test(output)) {
+    return {
+      opened: false,
+      message: `File is on the device at ${target}, but no app accepted the open request. Open it from the device's Files app.`
+    }
+  }
+  return { opened: true, message: `Opened ${target}` }
 }
 
 export async function pushFile(

@@ -580,6 +580,18 @@ export function useAndroidEmulator({ active }: UseAndroidEmulatorOptions) {
     [activeDeviceId, runAction]
   )
 
+  const openFile = useCallback(
+    (remotePath: string, mimeType?: string) =>
+      runAction('open_file', async () => {
+        if (!activeDeviceId) return null
+        const res = await ipcApi.request('android.open_file', { deviceId: activeDeviceId, remotePath, mimeType })
+        // A refusal is a result, not an error: the file is on the device, no app claimed it.
+        if (mountedRef.current) setError(res.opened ? null : res.message)
+        return res
+      }),
+    [activeDeviceId, runAction]
+  )
+
   const runMacro = useCallback(
     (steps: AndroidMacroStep[], repeat = 1) =>
       runAction('run_macro', async () => {
@@ -654,6 +666,7 @@ export function useAndroidEmulator({ active }: UseAndroidEmulatorOptions) {
     loadSharedFiles,
     pushSharedFile,
     pullSharedFile,
+    openFile,
     runMacro
   }
 }
