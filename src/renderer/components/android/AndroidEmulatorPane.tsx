@@ -2,6 +2,7 @@ import {
   ArrowLeft,
   Camera,
   Gamepad2,
+  Globe,
   HardDrive,
   Home,
   LayoutGrid,
@@ -16,6 +17,7 @@ import {
   ShieldAlert,
   Smartphone,
   Square,
+  Store,
   Trash2,
   Unplug,
   Upload,
@@ -64,7 +66,9 @@ import type { AndroidAvdCameraMode, AndroidAvdGpuMode } from '@shared/ipc/schema
 
 import { AndroidAppsDrawer } from './AndroidAppsDrawer'
 import { AndroidGamingOverlay } from './AndroidGamingOverlay'
+import { AndroidStorePanel } from './AndroidStorePanel'
 import { AndroidToolboxDrawer } from './AndroidToolboxDrawer'
+import { AndroidTunnelPanel } from './AndroidTunnelPanel'
 import { clientToDevice, type Size } from './gesture/coordinateMapper'
 import { BoundedInputQueue, type InputCommand } from './gesture/inputQueue'
 import {
@@ -185,6 +189,8 @@ export function AndroidEmulatorPane({ active, toolbarActions }: AndroidEmulatorP
 
   const [appsOpen, setAppsOpen] = useState(false)
   const [toolboxOpen, setToolboxOpen] = useState(false)
+  const [storeOpen, setStoreOpen] = useState(false)
+  const [tunnelOpen, setTunnelOpen] = useState(false)
   const [keymapEnabled, setKeymapEnabled] = useState(false)
   const [keymapEditing, setKeymapEditing] = useState(false)
   const [keymapProfiles, setKeymapProfiles] = useState<AndroidKeymapProfile[]>(DEFAULT_KEYMAP_PRESETS)
@@ -700,6 +706,41 @@ export function AndroidEmulatorPane({ active, toolbarActions }: AndroidEmulatorP
               setAppsOpen(false)
             }}>
             <Wrench className="size-3.5 text-muted-foreground" />
+          </Button>
+        </Tooltip>
+
+        <Tooltip content={t('androidEmulator.store.toggleButton')}>
+          <Button
+            type="button"
+            variant={storeOpen ? 'secondary' : 'ghost'}
+            size="icon-sm"
+            disabled={!online}
+            aria-label={t('androidEmulator.store.toggleButton')}
+            aria-pressed={storeOpen}
+            onClick={() => {
+              setStoreOpen((prev) => !prev)
+              setAppsOpen(false)
+              setToolboxOpen(false)
+              setTunnelOpen(false)
+            }}>
+            <Store className="size-3.5 text-muted-foreground" />
+          </Button>
+        </Tooltip>
+
+        <Tooltip content={t('androidEmulator.tunnel.toggleButton')}>
+          <Button
+            type="button"
+            variant={tunnelOpen ? 'secondary' : 'ghost'}
+            size="icon-sm"
+            aria-label={t('androidEmulator.tunnel.toggleButton')}
+            aria-pressed={tunnelOpen}
+            onClick={() => {
+              setTunnelOpen((prev) => !prev)
+              setAppsOpen(false)
+              setToolboxOpen(false)
+              setStoreOpen(false)
+            }}>
+            <Globe className="size-3.5 text-muted-foreground" />
           </Button>
         </Tooltip>
 
@@ -1295,6 +1336,18 @@ export function AndroidEmulatorPane({ active, toolbarActions }: AndroidEmulatorP
           onInstallApk={pickAndInstallApk}
           onInstallApkUrl={installApkFromUrl}
         />
+      )}
+
+      {storeOpen && online && selectedDevice && (
+        <div className="flex h-64 shrink-0 flex-col rounded-t-xl border-border-subtle border-t bg-card">
+          <AndroidStorePanel deviceId={selectedDevice.id} busy={busy} />
+        </div>
+      )}
+
+      {tunnelOpen && online && (
+        <div className="flex shrink-0 flex-col rounded-t-xl border-border-subtle border-t bg-card">
+          <AndroidTunnelPanel busy={busy} />
+        </div>
       )}
 
       {toolboxOpen && online && (

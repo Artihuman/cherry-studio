@@ -96,6 +96,14 @@ export const androidActInputSchema = z.discriminatedUnion('action', [
     action: z.literal('set_network'),
     speed: androidNetworkProfileSchema,
     delay: z.enum(['none', 'lte', 'hsdpa', 'umts', 'edge', 'gprs', 'gsm']).optional()
+  }),
+  // The only way an agent opens a web URL: it runs the L1-L4 guard, so a refused navigation comes
+  // back as `blocked: true` with a reason instead of an opened page.
+  z.object({
+    deviceId: z.string().min(1).optional(),
+    action: z.literal('open_url'),
+    url: z.string().min(1).max(4096),
+    timeoutMs: z.number().int().min(500).max(20000).optional()
   })
 ])
 
@@ -184,7 +192,7 @@ export const ANDROID_TOOL_DESCRIPTIONS: Record<AndroidToolName, string> = {
   [ANDROID_OBSERVE_TOOL_NAME]:
     'Capture the Android device screenshot and UI accessibility hierarchy. Returns snapshotId, indexed elementIds with coordinates, and the screenshot image.',
   [ANDROID_ACT_TOOL_NAME]:
-    'Interact with the Android screen or virtual hardware: tap, long_press, swipe, type_text, key_event, run a macro sequence, or simulate GPS, battery, and network conditions.',
+    'Interact with the Android screen or virtual hardware: tap, long_press, swipe, type_text, key_event, run a macro sequence, simulate GPS, battery and network conditions, or open_url to navigate a browser through the URL guard.',
   [ANDROID_APP_TOOL_NAME]: 'Inspect or run Android apps: list_packages, launch, stop, or pull_file.',
   [ANDROID_APP_MUTATE_TOOL_NAME]:
     'Install a local .apk file, uninstall an app package, or push a local file to the Android device.',

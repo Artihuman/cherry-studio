@@ -16,14 +16,14 @@ export interface AdbCommandResult {
 export function execBinaryText(
   executable: string,
   args: readonly string[],
-  options: { timeoutMs?: number; signal?: AbortSignal; env?: NodeJS.ProcessEnv } = {}
+  options: { timeoutMs?: number; signal?: AbortSignal; env?: NodeJS.ProcessEnv; shell?: boolean } = {}
 ): Promise<AdbCommandResult> {
   return new Promise((resolve, reject) => {
     execFile(
       executable,
       [...args],
       {
-        shell: false,
+        shell: options.shell ?? false,
         windowsHide: true,
         timeout: options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
         maxBuffer: MAX_TEXT_BUFFER_BYTES,

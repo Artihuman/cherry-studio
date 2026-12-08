@@ -1,6 +1,8 @@
+import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 
 import { Mutex } from 'async-mutex'
+import { net } from 'electron'
 
 import { application } from '@application'
 import { loggerService } from '@logger'
@@ -73,6 +75,7 @@ import { createAndroidMcpServer } from './mcp/androidMcpServer'
 import { AndroidMediaManager } from './media/mediaManager'
 import { captureScreenFrame } from './observation/screenCapture'
 import { dumpUiHierarchy, type UiElementNode } from './observation/uiHierarchy'
+import { UrlGuard, type UrlGuardAudit } from './safety/urlGuard'
 import {
   buildSdkEnv,
   createAndroidAvd,
@@ -83,12 +86,20 @@ import {
   installSdkPackages as runInstallSdkPackages,
   listInstalledSdkPackages
 } from './sdk/sdkManager'
+import { saveStoreIndexCache, loadStoreIndexCache } from './store/storeCache'
+import { parseStoreIndex, selectInstallTarget, type StoreAppEntry, type StoreIndexMeta } from './store/storeIndex'
 import { ScrcpyVideoSession } from './stream/scrcpyVideoSession'
+import { probeTunnelBinaries, readBinaryVersion, type TunnelBinaryInfo } from './tunnel/tunnelProbe'
+import { TUNNEL_SAFETY_DEFAULTS, TunnelSessionManager, type TunnelStatus } from './tunnel/tunnelSession'
 
 const logger = loggerService.withContext('AndroidEmulatorService')
 
 const AI_OBSERVE_MAX_WIDTH = 720
 const STREAM_MAX_WIDTH = 540
+/** The official F-Droid repository index. The store is a viewer for this file, nothing more. */
+const STORE_INDEX_URL = 'https://f-droid.org/repo/index-v2.json'
+const STORE_REPO_ADDRESS = 'https://f-droid.org/repo'
+const STORE_INDEX_TIMEOUT_MS = 20_000
 /** Audit lines keep enough of the command to be useful and none of a possible credential. */
 const AUDIT_COMMAND_CHARS = 400
 
@@ -202,6 +213,33 @@ export interface AndroidObserveResult {
   hierarchyError?: string
 }
 
+/** Result of a store list request: where the data came from, and whether it is current. */
+export interface StoreIndexResponse {
+  entries: StoreAppEntry[]
+  meta: StoreIndexMeta
+  source: 'network' | 'cache' | 'none'
+  ageMs: number | null
+  stale: boolean
+  warning: 'INDEX_NOT_UPDATED' | 'INDEX_UNAVAILABLE' | null
+  error: string | null
+}
+
+/** What binary detection found, plus the hardcoded safety defaults the UI must echo back. */
+export interface TunnelProbeSummary {
+  cloudflared: TunnelBinaryInfo | null
+  frpc: TunnelBinaryInfo | null
+  bundled: false
+  safety: {
+    upstreamHost: '127.0.0.1'
+    defaultTtlMs: number
+    maxTtlMs: number
+    blockedPorts: number[]
+    exposeAdbByDefault: false
+    sessionMode: 'one-shot'
+  }
+  guidance: { cloudflared: string; frpc: string }
+}
+
 export type AndroidActInput =
   | { deviceId: string; action: 'tap'; snapshotId?: string; elementId?: string; x?: number; y?: number }
   | {
@@ -225,6 +263,7 @@ export type AndroidActInput =
     }
   | { deviceId: string; action: 'type_text'; text: string; snapshotId?: string; elementId?: string }
   | { deviceId: string; action: 'key_event'; key: AndroidKeyCode }
+  | { deviceId: string; action: 'open_url'; url: string; timeoutMs?: number }
 
 export type AndroidAppInput =
   | { deviceId: string; action: 'list_packages'; includeSystem?: boolean }
@@ -281,6 +320,16 @@ export class AndroidEmulatorService extends BaseService {
     }
     this.controls.clear()
     this.snapshots.clear()
+    // Quit must not leave the guest behind a dead proxy port, and must not leave a tunnel process
+    // running: L4 restore and the one-shot session rule both apply on shutdown.
+    if (this.urlGuardInstance) {
+      await this.urlGuardInstance.dispose().catch((error: Error) => {
+        logger.warn('android url guard restore failed on shutdown', { error: error.message })
+      })
+    }
+    if (this.tunnelManager) {
+      await this.tunnelManager.stop('quit').catch(() => undefined)
+    }
   }
 
   private getMutex(deviceId: string): Mutex {
@@ -1015,6 +1064,16 @@ export class AndroidEmulatorService extends BaseService {
     const signal = this.assertAgentControlAllowed(input.deviceId, owner)
     const adbPath = await this.requireAdbPath(signal)
 
+    // Opening a URL takes the device mutex inside the guard's own path; handling it out here
+    // avoids taking the same non-reentrant mutex twice.
+    if (input.action === 'open_url') {
+      const result = await this.openUrlSafeDirect(input.deviceId, input.url, {
+        signal,
+        timeoutMs: input.timeoutMs
+      })
+      return JSON.stringify(result, null, 2)
+    }
+
     return this.getMutex(input.deviceId).runExclusive(async () => {
       const resolvedTap =
         input.action === 'tap' || input.action === 'long_press'
@@ -1213,6 +1272,310 @@ export class AndroidEmulatorService extends BaseService {
       this.snapshots.delete(deviceId)
       return openFileOnDevice(adbPath, deviceId, remotePath, mimeType, signal)
     })
+  }
+
+  // -- URL guard (L1 preflight / L2 proxy / L3 post-commit / L4 restore) --
+
+  private urlGuardInstance: UrlGuard | null = null
+
+  private urlGuard(): UrlGuard {
+    if (!this.urlGuardInstance) {
+      this.urlGuardInstance = new UrlGuard({
+        execAdb: async (args, options) => {
+          const adbPath = await this.requireAdbPath(options?.signal)
+          return execBinaryText(adbPath, args, { timeoutMs: options?.timeoutMs ?? 20_000, signal: options?.signal })
+        },
+        readAddressBar: (deviceId) => this.readBrowserAddressBar(deviceId),
+        onAudit: (entry) => {
+          logger.info('android url guard', { ...entry })
+        }
+      })
+    }
+    return this.urlGuardInstance
+  }
+
+  /**
+   * L3 fallback when DevTools is unreachable: the browser's own address bar is an EditText whose
+   * text starts with the scheme. Purely additive — a miss makes the guard fail closed, not open.
+   */
+  private async readBrowserAddressBar(deviceId: string): Promise<string | null> {
+    const adbPath = await this.requireAdbPath()
+    const parsed = await dumpUiHierarchy(adbPath, deviceId)
+    const candidate = parsed.elements
+      .filter((element) => element.editable || /EditText|Text Vie?w/i.test(element.className))
+      .map((element) => element.text?.trim() ?? '')
+      .find((text) => /^https?:\/\//i.test(text))
+    return candidate ?? null
+  }
+
+  async openUrlSafeDirect(
+    deviceId: string,
+    url: string,
+    options: { signal?: AbortSignal; timeoutMs?: number } = {}
+  ): Promise<{
+    opened: boolean
+    blocked: boolean
+    reason: string | null
+    url: string | null
+    finalUrl: string | null
+    source: 'cdp' | 'address-bar' | 'none'
+    commits: number
+    proxyPort: number | null
+  }> {
+    return this.getMutex(deviceId).runExclusive(async () => {
+      this.snapshots.delete(deviceId)
+      return this.urlGuard().openUrlSafe(deviceId, url, options)
+    })
+  }
+
+  async stopUrlGuardDirect(deviceId: string): Promise<void> {
+    await this.urlGuard().stop(deviceId, 'user')
+  }
+
+  getUrlGuardStatus(): {
+    active: { deviceId: string; port: number }[]
+    log: UrlGuardAudit[]
+    policy: {
+      schemes: string[]
+      maxRedirectHops: number
+      denyEntries: number
+      shorteners: number
+      strictHosts: boolean
+    }
+  } {
+    const guard = this.urlGuard()
+    return {
+      active: guard.activeDevices(),
+      log: guard.getAuditLog().slice(-50),
+      policy: {
+        schemes: guard.policyConfig.allowedSchemes,
+        maxRedirectHops: guard.policyConfig.maxRedirectHops,
+        denyEntries: guard.policyConfig.denylist.length,
+        shorteners: guard.policyConfig.shortenerHosts.length,
+        strictHosts: guard.policyConfig.strictHosts
+      }
+    }
+  }
+
+  // -- Store (F-Droid index-v2, cache first) --
+
+  private storeCache: { entries: StoreAppEntry[]; meta: StoreIndexMeta; ageMs: number } | null = null
+
+  private getStoreCacheDir(): string {
+    return application.getPath('feature.android.store_cache')
+  }
+
+  /**
+   * Cache first, network second, and never a network wait when a usable cache exists. The
+   * distinction between "fresh" and "stale" is surfaced so the list can say the index was not
+   * refreshed instead of pretending the data is current.
+   */
+  async getStoreIndex(
+    options: { refresh?: boolean; locale?: string; signal?: AbortSignal } = {}
+  ): Promise<StoreIndexResponse> {
+    if (!this.storeCache) {
+      const loaded = await loadStoreIndexCache(this.getStoreCacheDir())
+      if (loaded) this.storeCache = { ...loaded.data, ageMs: loaded.ageMs }
+    }
+    const cached = this.storeCache
+    if (cached && !options.refresh) {
+      return {
+        entries: cached.entries,
+        meta: cached.meta,
+        source: 'cache',
+        ageMs: cached.ageMs,
+        stale: false,
+        warning: null,
+        error: null
+      }
+    }
+
+    try {
+      const timeout = new AbortController()
+      const timer = setTimeout(() => timeout.abort(new Error('Index request timed out')), STORE_INDEX_TIMEOUT_MS)
+      const forwardAbort = () => timeout.abort(options.signal?.reason)
+      options.signal?.addEventListener('abort', forwardAbort, { once: true })
+      try {
+        const response = await net.fetch(STORE_INDEX_URL, { signal: timeout.signal })
+        if (!response.ok) throw new Error(`Index request failed (HTTP ${response.status})`)
+        const raw = (await response.json()) as unknown
+        const { entries, meta } = parseStoreIndex(raw, {
+          address: STORE_REPO_ADDRESS,
+          locale: options.locale
+        })
+        if (entries.length === 0) throw new Error('Index parsed to zero installable entries')
+        await saveStoreIndexCache(this.getStoreCacheDir(), { entries, meta })
+        this.storeCache = { entries, meta, ageMs: 0 }
+        return { entries, meta, source: 'network', ageMs: 0, stale: false, warning: null, error: null }
+      } finally {
+        clearTimeout(timer)
+        options.signal?.removeEventListener('abort', forwardAbort)
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      if (cached) {
+        return {
+          entries: cached.entries,
+          meta: cached.meta,
+          source: 'cache',
+          ageMs: cached.ageMs,
+          stale: true,
+          warning: 'INDEX_NOT_UPDATED',
+          error: message
+        }
+      }
+      return {
+        entries: [],
+        meta: { address: STORE_REPO_ADDRESS, generatedAt: null, totalApps: 0, entriesWithHash: 0, skipped: 0 },
+        source: 'none',
+        ageMs: null,
+        stale: true,
+        warning: 'INDEX_UNAVAILABLE',
+        error: message
+      }
+    }
+  }
+
+  async installFromStoreDirect(
+    deviceId: string,
+    packageName: string,
+    options: { signal?: AbortSignal } = {}
+  ): Promise<{
+    installed: boolean
+    reason: string | null
+    packageName: string
+    versionName: string | null
+    versionCode: number | null
+    sha256: string | null
+    apkPath: string | null
+  }> {
+    const index = await this.getStoreIndex({ signal: options.signal })
+    const entry = index.entries.find((candidate) => candidate.packageName === packageName)
+    if (!entry) {
+      return {
+        installed: false,
+        reason: 'NOT_IN_INDEX',
+        packageName,
+        versionName: null,
+        versionCode: null,
+        sha256: null,
+        apkPath: null
+      }
+    }
+    // No hash, no install: the index is the only source of the expected digest, and an unverifiable
+    // APK is exactly the supply-chain hole this feature exists to close.
+    const target = selectInstallTarget(entry)
+    if (!target.ok) {
+      return {
+        installed: false,
+        reason: target.reason,
+        packageName,
+        versionName: entry.versionName,
+        versionCode: entry.versionCode,
+        sha256: entry.apkSha256,
+        apkPath: null
+      }
+    }
+    const result = await this.installApkFromUrlDirect(deviceId, target.url, {
+      expectedSha256: target.sha256,
+      signal: options.signal
+    })
+    return {
+      installed: result.installed,
+      reason: null,
+      packageName,
+      versionName: entry.versionName,
+      versionCode: entry.versionCode,
+      sha256: result.sha256,
+      apkPath: result.apkPath
+    }
+  }
+
+  // -- Tunnel (detect + guide + one-shot start/stop/kill; nothing is bundled) --
+
+  private tunnelManager: TunnelSessionManager | null = null
+  private tunnelProbeCache: { cloudflared: TunnelBinaryInfo | null; frpc: TunnelBinaryInfo | null } | null = null
+
+  private tunnel(): TunnelSessionManager {
+    if (!this.tunnelManager) {
+      this.tunnelManager = new TunnelSessionManager({
+        spawn: (cmd, args) => {
+          // The probe may have found the binary off PATH; spawn it by absolute path when we did.
+          const resolved =
+            cmd === 'cloudflared' ? this.tunnelProbeCache?.cloudflared?.path : this.tunnelProbeCache?.frpc?.path
+          const target = resolved ?? cmd
+          // A `.cmd`/`.bat` shim found on PATH cannot be executed directly on Windows.
+          const needsShell = process.platform === 'win32' && /\.(cmd|bat)$/i.test(target)
+          const child = spawn(target, args, {
+            windowsHide: true,
+            stdio: ['ignore', 'pipe', 'pipe'],
+            ...(needsShell ? { shell: true } : {})
+          })
+          return {
+            stdout: child.stdout ?? undefined,
+            stderr: child.stderr ?? undefined,
+            onExit: (callback) => child.once('exit', (code) => callback(code)),
+            kill: () => child.kill()
+          }
+        },
+        audit: (event) => {
+          logger.info('android tunnel', { ...event })
+        }
+      })
+    }
+    return this.tunnelManager
+  }
+
+  async probeTunnel(): Promise<TunnelProbeSummary> {
+    const found = await probeTunnelBinaries()
+    for (const info of [found.cloudflared, found.frpc]) {
+      if (!info) continue
+      info.version = await readBinaryVersion(info.path, async (cmd, args) => {
+        // `execBinaryText` runs the file directly, which `.cmd`/`.bat` shims refuse on Windows.
+        const shell = process.platform === 'win32' && /\.(cmd|bat)$/i.test(cmd)
+        const output = await execBinaryText(cmd, args, { timeoutMs: 5_000, shell })
+        return { stdout: output.stdout, stderr: output.stderr }
+      }).catch(() => null)
+    }
+    this.tunnelProbeCache = found
+    return {
+      ...found,
+      bundled: false,
+      safety: {
+        ...TUNNEL_SAFETY_DEFAULTS,
+        blockedPorts: [...TUNNEL_SAFETY_DEFAULTS.blockedPorts]
+      },
+      guidance: {
+        cloudflared:
+          'cloudflared is not bundled. Install it (winget install --id Cloudflare.cloudflared) and reopen Settings; the app only drives the binary you installed.',
+        frpc: 'frp needs your own server with a public IP. Install frpc from github.com/fatedier/frp and provide serverAddr/serverPort/token; nothing is bundled.'
+      }
+    }
+  }
+
+  getTunnelStatus(): TunnelStatus {
+    return this.tunnel().getStatus()
+  }
+
+  async startTunnel(options: {
+    kind: 'cloudflared' | 'frpc'
+    upstreamPort: number
+    upstreamHost?: string
+    ttlMs?: number
+    remote?: { serverAddr: string; serverPort: number; token: string }
+  }): Promise<TunnelStatus> {
+    const probe = await this.probeTunnel()
+    const binary = options.kind === 'cloudflared' ? probe.cloudflared : probe.frpc
+    if (!binary) throw new Error(probe.guidance[options.kind])
+    return this.tunnel().start(options)
+  }
+
+  async stopTunnel(): Promise<TunnelStatus> {
+    return this.tunnel().stop('user')
+  }
+
+  async killTunnel(): Promise<TunnelStatus> {
+    return this.tunnel().kill()
   }
 
   async launchAppDirect(deviceId: string, packageName: string, signal?: AbortSignal): Promise<void> {

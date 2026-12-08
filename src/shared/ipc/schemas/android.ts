@@ -189,6 +189,118 @@ export const androidSetupProgressSchema = z.object({
 })
 export type AndroidSetupProgress = z.infer<typeof androidSetupProgressSchema>
 
+/** One app as the store list shows it. `apkSha256` is null when the index carries no usable digest. */
+export const androidStoreEntrySchema = z.object({
+  packageName: z.string(),
+  name: z.string().nullable(),
+  summary: z.string().nullable(),
+  iconUrl: z.string().nullable(),
+  versionName: z.string().nullable(),
+  versionCode: z.number().int().nullable(),
+  apkUrl: z.string(),
+  apkSha256: z.string().nullable(),
+  apkSize: z.number().int().nullable(),
+  minSdk: z.number().int().nullable(),
+  categories: z.array(z.string()),
+  antiFeatures: z.array(z.string()),
+  license: z.string().nullable(),
+  source: z.string(),
+  addedAt: z.number().nullable(),
+  lastUpdatedAt: z.number().nullable()
+})
+export type AndroidStoreEntry = z.infer<typeof androidStoreEntrySchema>
+
+export const androidStoreIndexResultSchema = z.object({
+  entries: z.array(androidStoreEntrySchema),
+  meta: z.object({
+    address: z.string(),
+    generatedAt: z.number().nullable(),
+    totalApps: z.number().int(),
+    entriesWithHash: z.number().int(),
+    skipped: z.number().int()
+  }),
+  source: z.enum(['network', 'cache', 'none']),
+  ageMs: z.number().int().nullable(),
+  stale: z.boolean(),
+  /** `INDEX_NOT_UPDATED` is the offline case: the list is shown from disk, honestly labelled. */
+  warning: z.enum(['INDEX_NOT_UPDATED', 'INDEX_UNAVAILABLE']).nullable(),
+  error: z.string().nullable()
+})
+export type AndroidStoreIndexResult = z.infer<typeof androidStoreIndexResultSchema>
+
+export const androidTunnelBinarySchema = z.object({
+  name: z.enum(['cloudflared', 'frpc']),
+  path: z.string(),
+  version: z.string().nullable(),
+  source: z.enum(['path', 'extra'])
+})
+export type AndroidTunnelBinary = z.infer<typeof androidTunnelBinarySchema>
+
+export const androidTunnelStatusSchema = z.object({
+  state: z.enum(['idle', 'starting', 'running', 'stopping', 'failed']),
+  kind: z.enum(['cloudflared', 'frpc']).nullable(),
+  publicUrl: z.string().nullable(),
+  upstream: z.string().nullable(),
+  startedAt: z.number().nullable(),
+  expiresAt: z.number().nullable(),
+  ttlMs: z.number().nullable(),
+  token: z.string().nullable(),
+  lastError: z.string().nullable()
+})
+export type AndroidTunnelStatus = z.infer<typeof androidTunnelStatusSchema>
+
+export const androidTunnelProbeSchema = z.object({
+  cloudflared: androidTunnelBinarySchema.nullable(),
+  frpc: androidTunnelBinarySchema.nullable(),
+  bundled: z.literal(false),
+  safety: z.object({
+    upstreamHost: z.literal('127.0.0.1'),
+    defaultTtlMs: z.number().int(),
+    maxTtlMs: z.number().int(),
+    blockedPorts: z.array(z.number().int()),
+    exposeAdbByDefault: z.literal(false),
+    sessionMode: z.literal('one-shot')
+  }),
+  guidance: z.object({ cloudflared: z.string(), frpc: z.string() })
+})
+export type AndroidTunnelProbe = z.infer<typeof androidTunnelProbeSchema>
+
+export const androidUrlOpenResultSchema = z.object({
+  opened: z.boolean(),
+  blocked: z.boolean(),
+  reason: z.string().nullable(),
+  url: z.string().nullable(),
+  finalUrl: z.string().nullable(),
+  source: z.enum(['cdp', 'address-bar', 'none']),
+  commits: z.number().int(),
+  proxyPort: z.number().int().nullable()
+})
+export type AndroidUrlOpenResult = z.infer<typeof androidUrlOpenResultSchema>
+
+export const androidUrlGuardStatusSchema = z.object({
+  active: z.array(z.object({ deviceId: z.string(), port: z.number().int() })),
+  log: z.array(
+    z.object({
+      at: z.number(),
+      deviceId: z.string(),
+      originalUrl: z.string(),
+      requestedUrl: z.string().nullable(),
+      finalUrl: z.string().nullable(),
+      decision: z.enum(['allowed', 'blocked', 'armed', 'restored']),
+      phase: z.enum(['preflight', 'in-transit', 'final', 'lifecycle']),
+      reason: z.string().nullable()
+    })
+  ),
+  policy: z.object({
+    schemes: z.array(z.string()),
+    maxRedirectHops: z.number().int(),
+    denyEntries: z.number().int(),
+    shorteners: z.number().int(),
+    strictHosts: z.boolean()
+  })
+})
+export type AndroidUrlGuardStatus = z.infer<typeof androidUrlGuardStatusSchema>
+
 export type AndroidEventSchemas = {
   'android.frame': AndroidFrame
   /** Live H.264 chunk from the scrcpy transport; carries binary payload. */
@@ -639,5 +751,77 @@ export const androidRequestSchemas = {
         .max(100)
     }),
     output: z.object({ executedSteps: z.number().int().nonnegative() })
+  }),
+  // The only route that opens a web URL: L1 preflight, L2 proxy, L3 post-commit, L4 restore.
+  'android.open_url_safe': defineRoute({
+    input: z.strictObject({
+      deviceId: deviceIdInput,
+      url: z.string().min(1).max(4096),
+      timeoutMs: z.number().int().min(500).max(20000).optional()
+    }),
+    output: androidUrlOpenResultSchema
+  }),
+  'android.get_url_guard': defineRoute({
+    input: z.void(),
+    output: androidUrlGuardStatusSchema
+  }),
+  'android.stop_url_guard': defineRoute({
+    input: z.strictObject({ deviceId: deviceIdInput }),
+    output: z.void()
+  }),
+  'android.store_index': defineRoute({
+    input: z.strictObject({
+      refresh: z.boolean().optional(),
+      locale: z.string().min(2).max(20).optional()
+    }),
+    output: androidStoreIndexResultSchema
+  }),
+  'android.store_install': defineRoute({
+    input: z.strictObject({
+      deviceId: deviceIdInput,
+      packageName: packageNameInput
+    }),
+    output: z.object({
+      installed: z.boolean(),
+      reason: z.string().nullable(),
+      packageName: z.string(),
+      versionName: z.string().nullable(),
+      versionCode: z.number().int().nullable(),
+      sha256: z.string().nullable(),
+      apkPath: z.string().nullable()
+    })
+  }),
+  'android.tunnel_probe': defineRoute({
+    input: z.void(),
+    output: androidTunnelProbeSchema
+  }),
+  'android.tunnel_status': defineRoute({
+    input: z.void(),
+    output: androidTunnelStatusSchema
+  }),
+  'android.tunnel_start': defineRoute({
+    input: z.strictObject({
+      kind: z.enum(['cloudflared', 'frpc']),
+      upstreamPort: z.number().int().min(1).max(65535),
+      upstreamHost: z.enum(['127.0.0.1', '::1']).optional(),
+      ttlMs: z
+        .number()
+        .int()
+        .min(1)
+        .max(60 * 60 * 1000)
+        .optional(),
+      remote: z
+        .strictObject({
+          serverAddr: z.string().min(1).max(255),
+          serverPort: z.number().int().min(1).max(65535),
+          token: z.string().min(1).max(512)
+        })
+        .optional()
+    }),
+    output: androidTunnelStatusSchema
+  }),
+  'android.tunnel_stop': defineRoute({
+    input: z.void(),
+    output: androidTunnelStatusSchema
   })
 }

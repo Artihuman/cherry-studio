@@ -382,6 +382,10 @@ export function buildPathRegistry() {
     // drive just because `~/.android` is the emulator's own default.
     'feature.android.avd': process.env.ANDROID_AVD_HOME?.trim() || path.join(androidToolchainRoot, 'avd'),
     'feature.android.home': path.join(androidToolchainRoot, 'home'),
+    // The F-Droid index is tens of megabytes; it lives beside the SDK root like every other
+    // Android artifact, so a relocated root also moves the cache off the system drive.
+    'feature.android.store_cache': path.join(androidToolchainRoot, 'store-cache'),
+    'feature.android.url_guard': path.join(androidToolchainRoot, 'url-guard'),
     'feature.sandbox.native.builtin': path.join(
       app.getAppPath().replace(/\.asar$/, '.asar.unpacked'),
       'node_modules',

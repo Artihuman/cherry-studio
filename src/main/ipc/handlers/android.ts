@@ -121,5 +121,19 @@ export const androidHandlers: IpcHandlersFor<typeof androidRequestSchemas> = {
   'android.open_file': async ({ deviceId, remotePath, mimeType }) =>
     application.get('AndroidEmulatorService').openFileDirect(deviceId, remotePath, mimeType),
   'android.run_macro': async ({ deviceId, steps, repeat }) =>
-    application.get('AndroidEmulatorService').runMacroDirect(deviceId, steps, repeat)
+    application.get('AndroidEmulatorService').runMacroDirect(deviceId, steps, repeat),
+  'android.open_url_safe': async ({ deviceId, url, timeoutMs }) =>
+    application.get('AndroidEmulatorService').openUrlSafeDirect(deviceId, url, { timeoutMs }),
+  'android.get_url_guard': async () => application.get('AndroidEmulatorService').getUrlGuardStatus(),
+  'android.stop_url_guard': async ({ deviceId }) =>
+    application.get('AndroidEmulatorService').stopUrlGuardDirect(deviceId),
+  'android.store_index': async ({ refresh, locale }) =>
+    application.get('AndroidEmulatorService').getStoreIndex({ refresh, locale }),
+  'android.store_install': async ({ deviceId, packageName }) =>
+    application.get('AndroidEmulatorService').installFromStoreDirect(deviceId, packageName),
+  'android.tunnel_probe': async () => application.get('AndroidEmulatorService').probeTunnel(),
+  'android.tunnel_status': async () => application.get('AndroidEmulatorService').getTunnelStatus(),
+  'android.tunnel_start': async ({ kind, upstreamPort, upstreamHost, ttlMs, remote }) =>
+    application.get('AndroidEmulatorService').startTunnel({ kind, upstreamPort, upstreamHost, ttlMs, remote }),
+  'android.tunnel_stop': async () => application.get('AndroidEmulatorService').stopTunnel()
 }
