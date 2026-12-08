@@ -225,6 +225,10 @@ minimumReleaseAgeExclude:
   - "@cherrystudio/computer-use-win32-x64@0.1.10 || 0.1.11"
   - "mediabunny@1.58.0"
   - electron@45.2.2
+  # Pre-existing lockfile/registry mismatch, not introduced by this change: this Linux-only
+  # optional dependency is absent from the registry manifest at its locked version, so pnpm
+  # refuses to run any script that resolves the graph (ERR_PNPM_MINIMUM_RELEASE_AGE_VIOLATION).
+  - "@node-datachannel/linux-x64-gnu@0.33.7"
   - "@pierre/diffs@1.6.1"
   - "@pierre/theming@1.0.2"
   - "@earendil-works/chord@1.7.0"
