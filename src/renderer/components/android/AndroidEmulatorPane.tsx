@@ -34,6 +34,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useMemo,
   useRef,
   useState
 } from 'react'
@@ -55,8 +56,7 @@ import {
   Spinner,
   Tooltip
 } from '@cherrystudio/ui'
-import { useAndroidEmulator } from '@renderer/hooks/android'
-import { useAndroidVideoSurface } from '@renderer/hooks/android/useAndroidVideoSurface'
+import { useAndroidEmulator, useAndroidVideoSurface } from '@renderer/hooks/android'
 import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
 import { formatFileSize } from '@renderer/utils/file'
 import { type AndroidKeymapProfile, type AndroidMacro, DEFAULT_KEYMAP_PRESETS } from '@shared/android/gaming'
@@ -65,18 +65,28 @@ import type { AndroidAvdCameraMode, AndroidAvdGpuMode } from '@shared/ipc/schema
 import { AndroidAppsDrawer } from './AndroidAppsDrawer'
 import { AndroidGamingOverlay } from './AndroidGamingOverlay'
 import { AndroidToolboxDrawer } from './AndroidToolboxDrawer'
+import { clientToDevice, type Size } from './gesture/coordinateMapper'
+import { BoundedInputQueue, type InputCommand } from './gesture/inputQueue'
+import {
+  beginGesture,
+  cancelGesture,
+  createIdleSlot,
+  type DevicePoint,
+  endGesture,
+  moveGesture,
+  type PointerSlot
+} from './gesture/pointerGestureMachine'
 
 export interface AndroidEmulatorPaneProps {
   active: boolean
   toolbarActions?: ReactNode
 }
 
-interface PointerGestureStart {
-  clientX: number
-  clientY: number
-  devX: number
-  devY: number
-  startedAt: number
+/** Local echo for the press: a ring at the press point that grows once the drag starts. */
+interface PressEcho {
+  x: number
+  y: number
+  dragging: boolean
 }
 
 const BUSY_MESSAGE_KEYS: Record<string, string> = {
@@ -198,9 +208,17 @@ export function AndroidEmulatorPane({ active, toolbarActions }: AndroidEmulatorP
   // The interactive surface: wraps the still screenshot and/or the live canvas so pointer,
   // wheel and keyboard input keep working whichever transport is currently painting.
   const surfaceRef = useRef<HTMLImageElement | null>(null)
-  const gestureStartRef = useRef<PointerGestureStart | null>(null)
+  const frameRef = useRef<HTMLDivElement | null>(null)
+  const slotRef = useRef<PointerSlot>(createIdleSlot())
+  const [pressEcho, setPressEcho] = useState<PressEcho | null>(null)
   const lastWheelAtRef = useRef(0)
   const screenHintId = useId()
+
+  // Every input command the pane produces goes through this queue: gestures, keys, text and
+  // wheel scrolling all land here, and one pump drains them in order. Rapid input is bounded
+  // instead of piling up in IPC, and a device switch can discard what the old device owed.
+  const queueRef = useRef(new BoundedInputQueue())
+  const pumpingRef = useRef(false)
 
   useEffect(() => {
     if (appsOpen && selectedDevice?.state === 'device') {
@@ -208,56 +226,180 @@ export function AndroidEmulatorPane({ active, toolbarActions }: AndroidEmulatorP
     }
   }, [appsOpen, loadPackages, selectedDevice?.state])
 
+  // Input coordinates live in the device's pixel space (what scrcpy and `adb input` expect);
+  // the picture may be letterboxed inside the box, so the mapper needs both rectangles.
+  const devicePixelSize = useMemo<Size>(
+    () =>
+      selectedDevice?.screenSize ??
+      (frame ? { width: frame.width, height: frame.height } : null) ??
+      video.size ?? { width: 1080, height: 2400 },
+    [frame, selectedDevice?.screenSize, video.size]
+  )
+
   const mapEventToDevicePoint = useCallback(
-    (clientX: number, clientY: number): { devX: number; devY: number } | null => {
+    (clientX: number, clientY: number): DevicePoint | null => {
       const surface = surfaceRef.current
       if (!surface) return null
-      const rect = surface.getBoundingClientRect()
-      if (rect.width <= 0 || rect.height <= 0) return null
-      const deviceWidth = selectedDevice?.screenSize?.width ?? frame?.width ?? 1080
-      const deviceHeight = selectedDevice?.screenSize?.height ?? frame?.height ?? 1920
-      const rx = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width))
-      const ry = Math.max(0, Math.min(1, (clientY - rect.top) / rect.height))
-      return {
-        devX: Math.round(rx * deviceWidth),
-        devY: Math.round(ry * deviceHeight)
+      const box = surface.getBoundingClientRect()
+      if (box.width <= 0 || box.height <= 0) return null
+      const content = frame ? { width: frame.width, height: frame.height } : video.size
+      return clientToDevice(clientX, clientY, box, content, devicePixelSize)
+    },
+    [devicePixelSize, frame, video.size]
+  )
+
+  const dispatchCommand = useCallback(
+    async (command: InputCommand) => {
+      const screenHeight = Math.max(1, devicePixelSize.height)
+      switch (command.kind) {
+        case 'tap':
+          if (surfaceRef.current) surfaceRef.current.dataset.lastInput = `tap:${command.x},${command.y}`
+          await sendTap(command.x, command.y)
+          return
+        case 'longPress':
+          if (surfaceRef.current) surfaceRef.current.dataset.lastInput = `long:${command.x},${command.y}`
+          await sendLongPress(command.x, command.y, command.durationMs)
+          return
+        case 'swipe':
+          if (surfaceRef.current) {
+            surfaceRef.current.dataset.lastInput = `swipe:${command.fromX},${command.fromY}->${command.toX},${command.toY}`
+          }
+          await sendSwipe(command.fromX, command.fromY, command.toX, command.toY, command.durationMs)
+          return
+        case 'key':
+          await sendKey(command.key as Parameters<typeof sendKey>[0])
+          return
+        case 'text':
+          await sendText(command.text)
+          return
+        case 'scroll': {
+          // Wheel ticks become one vertical swipe: the delta decides distance, the clamp keeps
+          // the stroke inside the panel so it scrolls instead of pulling the notification shade.
+          const delta = Math.min(
+            Math.round(screenHeight * 0.35),
+            Math.max(180, Math.abs(Math.round(command.deltaY * 2)))
+          )
+          const direction = command.deltaY > 0 ? -1 : 1
+          const fromY = Math.max(40, Math.min(screenHeight - 40, command.y))
+          const toY = Math.max(40, Math.min(screenHeight - 40, fromY + direction * delta))
+          if (fromY !== toY) await sendSwipe(command.x, fromY, command.x, toY, 160)
+          return
+        }
       }
     },
-    [frame?.height, frame?.width, selectedDevice?.screenSize?.height, selectedDevice?.screenSize?.width]
+    [devicePixelSize.height, sendKey, sendLongPress, sendSwipe, sendTap, sendText]
   )
+
+  const pumpQueue = useCallback(async () => {
+    if (pumpingRef.current) return
+    pumpingRef.current = true
+    try {
+      let next = queueRef.current.shift()
+      while (next) {
+        try {
+          await dispatchCommand(next)
+        } catch {
+          // One failed command must not wedge the queue for everything after it.
+        }
+        next = queueRef.current.shift()
+      }
+    } finally {
+      pumpingRef.current = false
+    }
+  }, [dispatchCommand])
+
+  const submit = useCallback(
+    (command: InputCommand) => {
+      if (queueRef.current.enqueue(command) === 'dropped') return
+      void pumpQueue()
+    },
+    [pumpQueue]
+  )
+
+  // Nothing queued belongs to the device we just left, and an in-flight gesture must not
+  // commit to it either.
+  useEffect(() => {
+    queueRef.current.clear()
+    slotRef.current = cancelGesture()
+    setPressEcho(null)
+  }, [selectedDevice?.id])
+
+  const updateEcho = (event: PointerEvent<HTMLImageElement>, dragging: boolean) => {
+    const frameRect = frameRef.current?.getBoundingClientRect()
+    if (!frameRect) return
+    setPressEcho({ x: event.clientX - frameRect.left, y: event.clientY - frameRect.top, dragging })
+  }
 
   const handlePointerDown = (event: PointerEvent<HTMLImageElement>) => {
     if (event.button !== 0) return
     const point = mapEventToDevicePoint(event.clientX, event.clientY)
-    if (!point) return
-    event.currentTarget.setPointerCapture?.(event.pointerId)
-    gestureStartRef.current = {
-      clientX: event.clientX,
-      clientY: event.clientY,
-      devX: point.devX,
-      devY: point.devY,
-      startedAt: Date.now()
+    if (!point) {
+      if (surfaceRef.current) surfaceRef.current.dataset.lastInput = 'reject:letterbox'
+      return
     }
+    event.currentTarget.setPointerCapture?.(event.pointerId)
+    slotRef.current = beginGesture({
+      pointerId: event.pointerId,
+      client: { x: event.clientX, y: event.clientY },
+      device: point,
+      now: Date.now()
+    })
+    // Local echo first: the press ring appears on this frame, before the device answers.
+    updateEcho(event, false)
+  }
+
+  const handlePointerMove = (event: PointerEvent<HTMLImageElement>) => {
+    if (slotRef.current.phase === 'idle') return
+    if (slotRef.current.pointerId !== event.pointerId) return
+    const point = mapEventToDevicePoint(event.clientX, event.clientY)
+    // Moving into the letterbox does not move the device pointer: keep the last valid point.
+    if (point) {
+      slotRef.current = moveGesture(slotRef.current, {
+        client: { x: event.clientX, y: event.clientY },
+        device: point
+      })
+    }
+    updateEcho(event, slotRef.current.phase === 'drag')
   }
 
   const handlePointerUp = (event: PointerEvent<HTMLImageElement>) => {
-    const start = gestureStartRef.current
-    gestureStartRef.current = null
-    if (!start) return
-    const end = mapEventToDevicePoint(event.clientX, event.clientY)
-    if (!end) return
-    const distance = Math.hypot(event.clientX - start.clientX, event.clientY - start.clientY)
-    const elapsed = Date.now() - start.startedAt
-    if (distance < 8) {
-      if (elapsed >= 450) {
-        void sendLongPress(start.devX, start.devY, Math.min(1500, elapsed))
-      } else {
-        void sendTap(start.devX, start.devY)
-      }
-    } else {
-      const durationMs = Math.min(1500, Math.max(150, elapsed))
-      void sendSwipe(start.devX, start.devY, end.devX, end.devY, durationMs)
+    const slot = slotRef.current
+    if (slot.phase === 'idle' || slot.pointerId !== event.pointerId) {
+      slotRef.current = cancelGesture()
+      setPressEcho(null)
+      return
     }
+    // The release point counts as the last sample: a quick flick may arrive as down+up with no
+    // pointermove in between, and treating that as a tap would turn every flick into a click.
+    const releasePoint = mapEventToDevicePoint(event.clientX, event.clientY)
+    const released = releasePoint
+      ? moveGesture(slot, { client: { x: event.clientX, y: event.clientY }, device: releasePoint })
+      : slot
+    const gesture = endGesture(released)
+    slotRef.current = cancelGesture()
+    setPressEcho(null)
+    if (!gesture) return
+    submit(
+      gesture.kind === 'tap'
+        ? { kind: 'tap', x: gesture.x, y: gesture.y }
+        : gesture.kind === 'longPress'
+          ? { kind: 'longPress', x: gesture.x, y: gesture.y, durationMs: gesture.durationMs }
+          : {
+              kind: 'swipe',
+              fromX: gesture.fromX,
+              fromY: gesture.fromY,
+              toX: gesture.toX,
+              toY: gesture.toY,
+              durationMs: gesture.durationMs
+            }
+    )
+  }
+
+  const handlePointerCancel = (event: PointerEvent<HTMLImageElement>) => {
+    if (slotRef.current.pointerId !== event.pointerId) return
+    // A cancelled pointer (OS gesture, lost capture, palm rejection) must not become a tap.
+    slotRef.current = cancelGesture()
+    setPressEcho(null)
   }
 
   const handleScreenWheel = (event: WheelEvent<HTMLImageElement>) => {
@@ -266,19 +408,12 @@ export function AndroidEmulatorPane({ active, toolbarActions }: AndroidEmulatorP
     if (now - lastWheelAtRef.current < 80) return
     lastWheelAtRef.current = now
 
-    const deviceWidth = selectedDevice?.screenSize?.width ?? frame?.width ?? 1080
-    const deviceHeight = selectedDevice?.screenSize?.height ?? frame?.height ?? 1920
     const point = mapEventToDevicePoint(event.clientX, event.clientY) ?? {
-      devX: Math.round(deviceWidth / 2),
-      devY: Math.round(deviceHeight / 2)
+      x: Math.round(devicePixelSize.width / 2),
+      y: Math.round(devicePixelSize.height / 2)
     }
-    const delta = Math.min(Math.round(deviceHeight * 0.35), Math.max(180, Math.abs(Math.round(event.deltaY * 2))))
-    const direction = event.deltaY > 0 ? -1 : 1
-    const fromY = Math.max(40, Math.min(deviceHeight - 40, point.devY))
-    const toY = Math.max(40, Math.min(deviceHeight - 40, fromY + direction * delta))
-    if (fromY !== toY) {
-      void sendSwipe(point.devX, fromY, point.devX, toY, 160)
-    }
+    // The queue coalesces consecutive wheel steps, so a fast scroll costs one swipe, not ten.
+    submit({ kind: 'scroll', x: point.x, y: point.y, deltaY: event.deltaY })
   }
 
   useEffect(() => {
@@ -328,10 +463,13 @@ export function AndroidEmulatorPane({ active, toolbarActions }: AndroidEmulatorP
 
   const handleScreenKeyDown = (event: KeyboardEvent<HTMLImageElement>) => {
     if (event.ctrlKey || event.metaKey || event.altKey) return
+    // A held key repeats at the OS rate; without this guard one press becomes a burst of taps.
+    if (event.repeat) {
+      event.preventDefault()
+      return
+    }
     if (keymapEnabled && !keymapEditing) {
       const pressed = event.key.toLowerCase()
-      const deviceWidth = selectedDevice?.screenSize?.width ?? frame?.width ?? 1080
-      const deviceHeight = selectedDevice?.screenSize?.height ?? frame?.height ?? 1920
       for (const binding of activeKeymapProfile.bindings) {
         if (binding.type === 'tap' && binding.key.toLowerCase() === pressed) {
           event.preventDefault()
@@ -343,7 +481,11 @@ export function AndroidEmulatorPane({ active, toolbarActions }: AndroidEmulatorP
               return next
             })
           }, 150)
-          void sendTap(Math.round(binding.xRatio * deviceWidth), Math.round(binding.yRatio * deviceHeight))
+          submit({
+            kind: 'tap',
+            x: Math.round(binding.xRatio * devicePixelSize.width),
+            y: Math.round(binding.yRatio * devicePixelSize.height)
+          })
           return
         }
         if (binding.type === 'dpad') {
@@ -363,10 +505,17 @@ export function AndroidEmulatorPane({ active, toolbarActions }: AndroidEmulatorP
                 return next
               })
             }, 150)
-            const cx = Math.round(binding.centerXRatio * deviceWidth)
-            const cy = Math.round(binding.centerYRatio * deviceHeight)
-            const radius = Math.round(binding.radiusRatio * Math.min(deviceWidth, deviceHeight))
-            void sendSwipe(cx, cy, cx + dx * radius, cy + dy * radius, 140)
+            const cx = Math.round(binding.centerXRatio * devicePixelSize.width)
+            const cy = Math.round(binding.centerYRatio * devicePixelSize.height)
+            const radius = Math.round(binding.radiusRatio * Math.min(devicePixelSize.width, devicePixelSize.height))
+            submit({
+              kind: 'swipe',
+              fromX: cx,
+              fromY: cy,
+              toX: cx + dx * radius,
+              toY: cy + dy * radius,
+              durationMs: 140
+            })
             return
           }
         }
@@ -374,22 +523,22 @@ export function AndroidEmulatorPane({ active, toolbarActions }: AndroidEmulatorP
     }
     if (event.key === 'Backspace') {
       event.preventDefault()
-      void sendKey('DEL')
+      submit({ kind: 'key', key: 'DEL' })
       return
     }
     if (event.key === 'Enter') {
       event.preventDefault()
-      void sendKey('ENTER')
+      submit({ kind: 'key', key: 'ENTER' })
       return
     }
     if (event.key === 'Escape') {
       event.preventDefault()
-      void sendKey('BACK')
+      submit({ kind: 'key', key: 'BACK' })
       return
     }
     if (event.key.length === 1) {
       event.preventDefault()
-      void sendText(event.key)
+      submit({ kind: 'text', text: event.key })
     }
   }
 
@@ -409,7 +558,7 @@ export function AndroidEmulatorPane({ active, toolbarActions }: AndroidEmulatorP
     const trimmed = textDraft.trim()
     if (!trimmed) return
     setTextDraft('')
-    void sendText(trimmed)
+    submit({ kind: 'text', text: trimmed })
   }
 
   const handleConnectRemote = async () => {
@@ -440,7 +589,7 @@ export function AndroidEmulatorPane({ active, toolbarActions }: AndroidEmulatorP
   return (
     <div data-ui="android-emulator.pane" className="flex h-full min-h-0 flex-col bg-background">
       {/* Top Toolbar */}
-      <div className="flex shrink-0 items-center gap-1.5 border-border-subtle border-b px-2.5 py-1.5">
+      <div className="flex shrink-0 items-center gap-1.5 border-border-subtle border-b bg-card px-2.5 py-1.5">
         <Smartphone className="size-4 shrink-0 text-muted-foreground" />
         <div className="min-w-0 flex-1">
           <Select value={selectedDeviceId} onValueChange={setSelectedDeviceId} disabled={devices.length === 0}>
@@ -834,6 +983,7 @@ export function AndroidEmulatorPane({ active, toolbarActions }: AndroidEmulatorP
           </div>
         ) : frame || video.mode === 'video' ? (
           <div
+            ref={frameRef}
             data-ui="android-emulator.screen-frame"
             style={
               screenSizePx
@@ -862,11 +1012,14 @@ export function AndroidEmulatorPane({ active, toolbarActions }: AndroidEmulatorP
               alt={selectedDevice.model ?? selectedDevice.id}
               draggable={false}
               onPointerDown={handlePointerDown}
+              onPointerMove={handlePointerMove}
               onPointerUp={handlePointerUp}
+              onPointerCancel={handlePointerCancel}
+              onLostPointerCapture={handlePointerCancel}
               onWheel={handleScreenWheel}
               onKeyDown={handleScreenKeyDown}
               ref={surfaceRef}
-              className={`cursor-crosshair select-none rounded-lg border border-border bg-card object-contain shadow-sm outline-none focus-visible:ring-2 focus-visible:ring-primary/60 ${
+              className={`cursor-crosshair select-none rounded-lg bg-card object-contain outline-none ring-1 ring-border-subtle ring-inset focus-visible:ring-2 focus-visible:ring-ring ${
                 screenSizePx || scaleMode === 'fill' || !frame ? 'h-full w-full' : 'max-h-full max-w-full'
               } ${
                 // Faded out, never `invisible`: `visibility:hidden` would also swallow the pointer,
@@ -883,13 +1036,27 @@ export function AndroidEmulatorPane({ active, toolbarActions }: AndroidEmulatorP
               ref={video.canvasRef}
               aria-hidden
               data-ui="android-emulator.screen-video"
-              className={`pointer-events-none absolute inset-0 h-full w-full rounded-lg object-contain ${
+              className={`pointer-events-none absolute inset-0 h-full w-full rounded-lg object-contain contain-layout contain-paint transform-gpu will-change-transform [backdrop-filter:none] ${
                 video.mode === 'video' ? '' : 'hidden'
               }`}
             />
             <span id={screenHintId} className="sr-only">
               {t('androidEmulator.screen.keyboardHint')}
             </span>
+            {/* Local press feedback. Drawn from the pointer event, never from the device echo,
+                so a press is acknowledged on the same frame the user pressed. */}
+            {pressEcho && (
+              <span
+                aria-hidden
+                data-ui="android-emulator.press-echo"
+                className={`pointer-events-none absolute z-10 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 transition-transform duration-150 ${
+                  pressEcho.dragging
+                    ? 'size-6 scale-110 border-primary/70 bg-primary/10'
+                    : 'size-4 scale-100 border-primary/50 bg-primary/5'
+                }`}
+                style={{ left: pressEcho.x, top: pressEcho.y }}
+              />
+            )}
             {keymapEnabled && (
               <AndroidGamingOverlay
                 profile={activeKeymapProfile}
@@ -957,7 +1124,7 @@ export function AndroidEmulatorPane({ active, toolbarActions }: AndroidEmulatorP
                 window.addEventListener('pointermove', onMove)
                 window.addEventListener('pointerup', onUp)
               }}
-              className="absolute right-0.5 bottom-0.5 z-10 flex size-4 cursor-nwse-resize items-center justify-center rounded-sm bg-card/85 text-muted-foreground shadow-sm outline-none hover:bg-primary hover:text-primary-foreground focus-visible:ring-2 focus-visible:ring-primary/60">
+              className="absolute right-0.5 bottom-0.5 z-10 flex size-4 cursor-nwse-resize items-center justify-center rounded-md bg-card/85 text-muted-foreground outline-none ring-1 ring-border-subtle ring-inset hover:bg-primary hover:text-primary-foreground hover:ring-primary focus-visible:ring-2 focus-visible:ring-ring">
               <span className="size-1.5 border-r-2 border-b-2 border-current" />
             </div>
           </div>
@@ -1008,7 +1175,7 @@ export function AndroidEmulatorPane({ active, toolbarActions }: AndroidEmulatorP
                   variant="ghost"
                   size="icon-sm"
                   aria-label={t('androidEmulator.keys.back')}
-                  onClick={() => void sendKey('BACK')}>
+                  onClick={() => submit({ kind: 'key', key: 'BACK' })}>
                   <ArrowLeft className="size-3.5 text-muted-foreground" />
                 </Button>
               </Tooltip>
@@ -1018,7 +1185,7 @@ export function AndroidEmulatorPane({ active, toolbarActions }: AndroidEmulatorP
                   variant="ghost"
                   size="icon-sm"
                   aria-label={t('androidEmulator.keys.home')}
-                  onClick={() => void sendKey('HOME')}>
+                  onClick={() => submit({ kind: 'key', key: 'HOME' })}>
                   <Home className="size-3.5 text-muted-foreground" />
                 </Button>
               </Tooltip>
@@ -1028,7 +1195,7 @@ export function AndroidEmulatorPane({ active, toolbarActions }: AndroidEmulatorP
                   variant="ghost"
                   size="icon-sm"
                   aria-label={t('androidEmulator.keys.recents')}
-                  onClick={() => void sendKey('APP_SWITCH')}>
+                  onClick={() => submit({ kind: 'key', key: 'APP_SWITCH' })}>
                   <LayoutGrid className="size-3.5 text-muted-foreground" />
                 </Button>
               </Tooltip>
@@ -1038,7 +1205,7 @@ export function AndroidEmulatorPane({ active, toolbarActions }: AndroidEmulatorP
                   variant="ghost"
                   size="icon-sm"
                   aria-label={t('androidEmulator.keys.power')}
-                  onClick={() => void sendKey('POWER')}>
+                  onClick={() => submit({ kind: 'key', key: 'POWER' })}>
                   <Power className="size-3.5 text-muted-foreground" />
                 </Button>
               </Tooltip>
@@ -1058,7 +1225,7 @@ export function AndroidEmulatorPane({ active, toolbarActions }: AndroidEmulatorP
                   variant="ghost"
                   size="icon-sm"
                   aria-label={t('androidEmulator.keys.volumeUp')}
-                  onClick={() => void sendKey('VOLUME_UP')}>
+                  onClick={() => submit({ kind: 'key', key: 'VOLUME_UP' })}>
                   <Volume2 className="size-3.5 text-muted-foreground" />
                 </Button>
               </Tooltip>
@@ -1068,7 +1235,7 @@ export function AndroidEmulatorPane({ active, toolbarActions }: AndroidEmulatorP
                   variant="ghost"
                   size="icon-sm"
                   aria-label={t('androidEmulator.keys.volumeDown')}
-                  onClick={() => void sendKey('VOLUME_DOWN')}>
+                  onClick={() => submit({ kind: 'key', key: 'VOLUME_DOWN' })}>
                   <Volume1 className="size-3.5 text-muted-foreground" />
                 </Button>
               </Tooltip>

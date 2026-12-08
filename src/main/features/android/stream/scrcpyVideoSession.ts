@@ -81,7 +81,8 @@ const ANDROID_KEY_CODES: Record<string, number> = {
   VOLUME_UP: 24,
   VOLUME_DOWN: 25,
   POWER: 26,
-  MENU: 82
+  MENU: 82,
+  PASTE: 279
 }
 
 /**

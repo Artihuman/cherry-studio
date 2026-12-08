@@ -11,7 +11,10 @@ export const androidKeyCodeSchema = z.enum([
   'VOLUME_UP',
   'VOLUME_DOWN',
   'POWER',
-  'MENU'
+  'MENU',
+  // Not a pane button: the main process uses it to paste the clipboard into a focused editor,
+  // which is how non-ASCII text reaches the device without an IME round trip.
+  'PASTE'
 ])
 export type AndroidKeyCode = z.infer<typeof androidKeyCodeSchema>
 

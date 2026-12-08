@@ -56,7 +56,7 @@ export function AndroidAppsDrawer({
   return (
     <div
       data-ui="android-emulator.apps-drawer"
-      className="flex h-64 shrink-0 flex-col border-border-subtle border-t bg-card">
+      className="flex h-64 shrink-0 flex-col rounded-t-xl border-border-subtle border-t bg-card">
       <div className="flex flex-wrap items-center gap-1.5 border-border-subtle border-b px-3 py-1.5">
         <Package className="size-3.5 text-muted-foreground" />
         <span className="font-medium text-foreground text-xs">{t('androidEmulator.apps.title')}</span>

@@ -114,14 +114,16 @@ describe('AndroidEmulatorPane', () => {
     // Drag > 8px triggers swipe.
     dispatchPointer('pointerdown', 125, 400)
     dispatchPointer('pointerup', 125, 100)
-    expect(ipcApi.request).toHaveBeenCalledWith('android.send_swipe', {
-      deviceId: 'emulator-5554',
-      fromX: 500,
-      fromY: 1600,
-      toX: 500,
-      toY: 400,
-      durationMs: expect.any(Number)
-    })
+    await waitFor(() =>
+      expect(ipcApi.request).toHaveBeenCalledWith('android.send_swipe', {
+        deviceId: 'emulator-5554',
+        fromX: 500,
+        fromY: 1600,
+        toX: 500,
+        toY: 400,
+        durationMs: expect.any(Number)
+      })
+    )
 
     await user.type(screen.getByPlaceholderText('Type text into device...'), 'hello{Enter}')
     expect(ipcApi.request).toHaveBeenCalledWith('android.send_text', {
@@ -285,36 +287,47 @@ describe('AndroidEmulatorPane', () => {
       screenImg.dispatchEvent(up)
     })
 
-    expect(ipcApi.request).toHaveBeenCalledWith('android.send_long_press', {
-      deviceId: 'emulator-5554',
-      x: 500,
-      y: 1000,
-      durationMs: 600
-    })
+    // Gestures now go through the bounded input queue, so they are dispatched on a microtask
+    // after the pointer event rather than inline.
+    await waitFor(() =>
+      expect(ipcApi.request).toHaveBeenCalledWith('android.send_long_press', {
+        deviceId: 'emulator-5554',
+        x: 500,
+        y: 1000,
+        durationMs: 600
+      })
+    )
 
     fakeNow = 3000
     fireEvent.wheel(screenImg, { clientX: 125, clientY: 250, deltaY: 120 })
-    expect(ipcApi.request).toHaveBeenCalledWith('android.send_swipe', {
-      deviceId: 'emulator-5554',
-      fromX: 500,
-      fromY: 1000,
-      toX: 500,
-      toY: 760,
-      durationMs: 160
-    })
+    await waitFor(() =>
+      expect(ipcApi.request).toHaveBeenCalledWith('android.send_swipe', {
+        deviceId: 'emulator-5554',
+        fromX: 500,
+        fromY: 1000,
+        toX: 500,
+        toY: 760,
+        durationMs: 160
+      })
+    )
     nowSpy.mockRestore()
 
     fireEvent.keyDown(screenImg, { key: 'a' })
-    expect(ipcApi.request).toHaveBeenCalledWith('android.send_text', {
-      deviceId: 'emulator-5554',
-      text: 'a'
-    })
+    // Keys go through the bounded input queue too, so they land a microtask after the event.
+    await waitFor(() =>
+      expect(ipcApi.request).toHaveBeenCalledWith('android.send_text', {
+        deviceId: 'emulator-5554',
+        text: 'a'
+      })
+    )
 
     fireEvent.keyDown(screenImg, { key: 'Backspace' })
-    expect(ipcApi.request).toHaveBeenCalledWith('android.send_key', {
-      deviceId: 'emulator-5554',
-      key: 'DEL'
-    })
+    await waitFor(() =>
+      expect(ipcApi.request).toHaveBeenCalledWith('android.send_key', {
+        deviceId: 'emulator-5554',
+        key: 'DEL'
+      })
+    )
   })
 
   it('supports gaming keymap overlay and toolbox actions (GPS, macro, screenshot)', async () => {

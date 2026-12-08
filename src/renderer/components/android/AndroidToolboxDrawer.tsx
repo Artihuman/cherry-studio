@@ -175,7 +175,7 @@ export function AndroidToolboxDrawer({
   return (
     <div
       data-ui="android-emulator.toolbox-drawer"
-      className="flex h-64 shrink-0 flex-col border-border-subtle border-t bg-card">
+      className="flex h-64 shrink-0 flex-col rounded-t-xl border-border-subtle border-t bg-card">
       <div
         role="tablist"
         aria-label={t('androidEmulator.toolbox.toggleButton')}

@@ -1241,11 +1241,57 @@ export class AndroidEmulatorService extends BaseService {
     )
   }
 
+  /**
+   * Text has three routes, chosen by what the target can actually accept:
+   *
+   *  A. ASCII → scrcpy `injectText` (same latency class as a tap), adb `input text` on fallback.
+   *  B. Non-ASCII → clipboard set + KEYCODE_PASTE. Works with any editor that has focus and does
+   *     not need a third-party IME.
+   *  C. Non-ASCII, when ADBKeyboard is installed → its base64 broadcast, which writes straight
+   *     into the focused editor.
+   *
+   * Non-ASCII is never sent with `injectText`: the device IME treats the characters as a
+   * composition and they land in the candidate strip instead of the text field.
+   */
   async sendTextDirect(deviceId: string, text: string, signal?: AbortSignal): Promise<void> {
+    const isAscii = /^[\x20-\x7e]*$/.test(text)
     const video = this.controlSession(deviceId)
-    if (video && (await video.text(text))) return
+
+    if (isAscii) {
+      if (video && (await video.text(text))) return
+      const adbPath = await this.requireAdbPath(signal)
+      await this.getMutex(deviceId).runExclusive(() => sendText(adbPath, deviceId, text, signal))
+      return
+    }
+
     const adbPath = await this.requireAdbPath(signal)
-    await this.getMutex(deviceId).runExclusive(() => sendText(adbPath, deviceId, text, signal))
+    const hasAdbKeyboard = await this.hasAdbKeyboard(deviceId, signal)
+    await this.getMutex(deviceId).runExclusive(async () => {
+      if (hasAdbKeyboard) {
+        await sendText(adbPath, deviceId, text, signal)
+        return
+      }
+      // Clipboard first, then paste: two shell calls, but no IME dependency. If the paste does
+      // not land, the clipboard still holds the text, so the user can paste by hand.
+      await syncClipboardToDevice(adbPath, deviceId, text, signal)
+      await sendKeyEvent(adbPath, deviceId, 'PASTE', signal)
+    })
+  }
+
+  /** Cached per device: `ime list` costs a shell round trip and the answer rarely changes. */
+  private async hasAdbKeyboard(deviceId: string, signal?: AbortSignal): Promise<boolean> {
+    const cached = this.adbKeyboardCache.get(deviceId)
+    if (cached !== undefined) return cached
+    try {
+      const adbPath = await this.requireAdbPath(signal)
+      const result = await execBinaryText(adbPath, ['-s', deviceId, 'shell', 'ime', 'list', '-s'], { signal })
+      const enabled = /adbkeyboard/i.test(result.stdout)
+      this.adbKeyboardCache.set(deviceId, enabled)
+      return enabled
+    } catch {
+      // Treat a failed probe as "not installed": route B still works.
+      return false
+    }
   }
 
   async sendKeyDirect(deviceId: string, key: AndroidKeyCode, signal?: AbortSignal): Promise<void> {

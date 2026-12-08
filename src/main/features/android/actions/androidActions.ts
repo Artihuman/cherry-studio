@@ -21,7 +21,10 @@ const ANDROID_KEY_CODES: Record<AndroidKeyCode, string> = {
   VOLUME_UP: 'KEYCODE_VOLUME_UP',
   VOLUME_DOWN: 'KEYCODE_VOLUME_DOWN',
   POWER: 'KEYCODE_POWER',
-  MENU: 'KEYCODE_MENU'
+  MENU: 'KEYCODE_MENU',
+  // Used by the CJK route: put the text on the device clipboard, then paste it into whatever
+  // editor has focus. `input keyevent 279` is the documented shell equivalent.
+  PASTE: 'KEYCODE_PASTE'
 }
 
 const PACKAGE_NAME_RE = /^[a-zA-Z0-9_]+(\.[a-zA-Z0-9_]+)+$/
