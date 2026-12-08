@@ -365,6 +365,13 @@ export function buildPathRegistry() {
       : app.isPackaged
         ? path.join(appTemp, 'android')
         : path.join(app.getAppPath(), '.android-env', 'temp'),
+    // Screen recordings are user artifacts, not scratch files: they outlive a restart, so they do
+    // not live under `temp` where a cleanup pass could delete the only copy the user has.
+    'feature.android.recordings': androidRoot
+      ? path.join(androidRoot, 'recordings')
+      : app.isPackaged
+        ? path.join(appUserDataToolchain, 'android-recordings')
+        : path.join(app.getAppPath(), '.android-env', 'recordings'),
     'feature.android.platform_tools': androidRoot
       ? path.join(androidRoot, 'platform-tools')
       : app.isPackaged

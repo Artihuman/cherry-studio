@@ -80,30 +80,27 @@ export class AndroidMediaManager {
     if (!session) return null
     this.recordings.delete(deviceId)
 
-    // Ask Android screenrecord to finalize MP4 moov atom gracefully before pulling.
+    // SIGINT is what makes screenrecord write the moov atom; anything harsher leaves an mdat-only
+    // file that no player can open. Then wait for the device process to actually disappear before
+    // pulling — the adb client exiting first means nothing about the file on the device.
     await execBinaryText(adbPath, ['-s', deviceId, 'shell', 'pkill', '-INT', 'screenrecord'], {
       timeoutMs: 5_000
     }).catch(() => undefined)
-
-    if (!session.finished) {
-      await new Promise<void>((resolve) => {
-        let settled = false
-        const done = () => {
-          if (settled) return
-          settled = true
-          resolve()
-        }
-        session.child.once('exit', done)
-        setTimeout(() => {
-          if (!session.child.killed) session.child.kill()
-          done()
-        }, 2_500)
-      })
+    const finalized = await this.waitForRecordingExit(adbPath, deviceId, 8_000)
+    if (!finalized) {
+      logger.warn('screenrecord did not stop in time; pulling a possibly unfinalized file', { deviceId })
     }
+    try {
+      session.child.kill()
+    } catch {
+      // The adb client usually exits on its own once the device process is gone.
+    }
+    // The writer closes the file after moov; give it that one breath before pulling.
+    await new Promise((resolve) => setTimeout(resolve, 300))
 
-    const capturesDir = path.join(application.getPath('feature.android.temp'), 'captures')
-    await mkdir(capturesDir, { recursive: true })
-    const localPath = path.join(capturesDir, `android-rec-${Date.now()}.mp4`)
+    const recordingsDir = application.getPath('feature.android.recordings')
+    await mkdir(recordingsDir, { recursive: true })
+    const localPath = path.join(recordingsDir, `android-rec-${Date.now()}.mp4`)
     try {
       await execBinaryText(adbPath, ['-s', deviceId, 'pull', session.remotePath, localPath], { timeoutMs: 60_000 })
       return localPath
@@ -112,6 +109,28 @@ export class AndroidMediaManager {
         timeoutMs: 5_000
       }).catch(() => undefined)
     }
+  }
+
+  /**
+   * Polls `pidof screenrecord` until the device process is gone. An empty answer also covers the
+   * case where the process already exited at its `--time-limit`, which is why `pidof` failing
+   * (exit 1) is treated as "gone" rather than as an error.
+   */
+  private async waitForRecordingExit(adbPath: string, deviceId: string, timeoutMs: number): Promise<boolean> {
+    const deadline = Date.now() + timeoutMs
+    while (Date.now() < deadline) {
+      const pid = await execBinaryText(adbPath, ['-s', deviceId, 'shell', 'pidof', 'screenrecord'], {
+        timeoutMs: 3_000
+      })
+        .then((result) => result.stdout.trim())
+        .catch(() => '')
+      if (!pid) return true
+      await new Promise((resolve) => setTimeout(resolve, 250))
+    }
+    await execBinaryText(adbPath, ['-s', deviceId, 'shell', 'pkill', '-KILL', 'screenrecord'], {
+      timeoutMs: 5_000
+    }).catch(() => undefined)
+    return false
   }
 
   async startLiveStream(adbPath: string, deviceId: string, rtmpUrl: string): Promise<void> {
